@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { InstallPwa } from "@/components/InstallPwa";
+import { useAuth } from "@/hooks/useAuth";
 
 declare global {
   interface Window {
@@ -41,6 +42,12 @@ function DotLogo({ size = 26 }: { size?: number }) {
 export default function Login() {
   const btnRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  /** 已登录（含 DEV 免登录自动种会话）就直接回看板：
+   *  避免服务恢复后停在 /login 的标签页卡在登录表单（此前 /login 不跑免登录逻辑） */
+  const { isAuthenticated } = useAuth();
+  useEffect(() => {
+    if (isAuthenticated) navigate("/", { replace: true });
+  }, [isAuthenticated, navigate]);
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
