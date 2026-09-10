@@ -87,7 +87,11 @@ export function ScheduleCard({ compact }: { compact: boolean }) {
           </span>
         ) : (
           <span style={{ color: "var(--n-faint)" }}>
-            — {todays.length > 0 ? "今日安排已结束" : "今日无日程"} —
+            — {todays.length > 0
+              ? "今日安排已结束"
+              : todayTasks.length > 0
+                ? `今日无会议日程 · ${todayTasks.length} 条任务到期`
+                : "今日无日程"} —
           </span>
         )}
       </div>
