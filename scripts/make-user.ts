@@ -7,7 +7,6 @@
  * ==========================================================================*/
 import "dotenv/config";
 import { writeFileSync } from "node:fs";
-import { eq } from "drizzle-orm";
 import { getDb } from "../api/queries/connection";
 import { users } from "../db/schema";
 import { signSessionToken } from "../api/google-auth";
@@ -46,7 +45,7 @@ async function main() {
 
   const token = await signSessionToken({ email, name });
   const file = `.cookie-${email}`;
-  writeFileSync(file, `wtc_sid=${token}`);
+  writeFileSync(file, `__session=${token}`);
 
   console.log(`账号：${email}  角色：${role}  cookie 文件：${file}`);
   process.exit(0);

@@ -15,6 +15,11 @@ const app = new Hono<{ Bindings: HttpBindings }>();
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 
+app.use("/api/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "private, no-store");
+});
+
 app.get("/api/health", (c) => c.json({ ok: true }));
 
 // Google 登录：前端 GIS 按钮回调拿到 credential 后 POST 到这里

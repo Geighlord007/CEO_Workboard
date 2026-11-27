@@ -1,5 +1,5 @@
 export const Session = {
-  cookieName: "wtc_sid",
+  cookieName: "__session",
   maxAgeMs: 30 * 24 * 60 * 60 * 1000,
 } as const;
 
