@@ -78,3 +78,93 @@ export async function chatJson(params: {
     throw err;
   }
 }
+
+export interface ChatToolDef {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface ChatToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: ChatToolCall[];
+  tool_call_id?: string;
+}
+
+export interface ToolChatResult {
+  content: string;
+  toolCalls: ChatToolCall[];
+  usedFallbackJsonMode?: boolean;
+}
+
+/**
+ * 多轮工具调用接口（OpenAI Function Calling；若上游网关对 tools 返回 4xx，自动降级为纯文本 JSON ReAct 模式）。
+ */
+export async function chatWithTools(params: {
+  messages: ChatMessage[];
+  tools: ChatToolDef[];
+}): Promise<ToolChatResult> {
+  const { llm } = env;
+  if (!llm.baseUrl || !llm.apiKey || !llm.model) {
+    throw new LlmError("LLM 未配置（LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）");
+  }
+  const url = `${llm.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const callUpstream = async (body: Record<string, unknown>) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${llm.apiKey}`,
+        },
+        body: JSON.stringify({ model: llm.model, max_tokens: 4096, temperature: 0.2, ...body }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new LlmError(`上游返回 HTTP ${res.status}${text ? `：${text.slice(0, 200)}` : ""}`, res.status);
+      }
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string | null; tool_calls?: ChatToolCall[] } }[];
+      };
+      const msg = data.choices?.[0]?.message;
+      return {
+        content: (msg?.content ?? "").trim(),
+        toolCalls: msg?.tool_calls ?? [],
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await callUpstream({ messages: params.messages, tools: params.tools, tool_choice: "auto" });
+  } catch (err) {
+    if (err instanceof LlmError && err.status != null && err.status >= 400 && err.status < 500) {
+      const toolGuide = params.tools.map((t) => `${t.function.name}: ${t.function.description}`).join("\n");
+      const fallbackMsgs = params.messages.map((m, idx) =>
+        idx === 0 && m.role === "system"
+          ? {
+              ...m,
+              content: `${m.content ?? ""}\n\n[工具调用降级规则] 若需调用工具，请仅输出 JSON：{"tool":"工具名","args":{...}}；否则直接输出最终 JSON：{"reply":"...","proposedIntents":[...]}\n可用工具：\n${toolGuide}`,
+            }
+          : { role: m.role === "tool" ? "user" : m.role, content: m.content ?? JSON.stringify(m.tool_calls ?? "") },
+      );
+      const res = await callUpstream({ messages: fallbackMsgs });
+      return { ...res, usedFallbackJsonMode: true };
+    }
+    throw err;
+  }
+}

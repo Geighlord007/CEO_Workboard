@@ -4,7 +4,7 @@
  * 写操作：adminWrite（仅总助可写）
  */
 import { z } from "zod";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, adminWrite } from "./middleware";
 import { getDb } from "./queries/connection";
@@ -40,7 +40,7 @@ import {
   DAY_RE,
 } from "@contracts/commands";
 import { dayFmt, addDays } from "./helpers";
-import { insertCrmActivity } from "./crm-helpers";
+import { insertCrmActivity, syncParentAfterFollowup } from "./crm-helpers";
 
 /** 商机阶段默认成交概率（%），用于 summary 加权估算 */
 const STAGE_PROB: Record<(typeof CMD_OPP_STAGES)[number], number> = {
@@ -97,7 +97,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -146,10 +146,10 @@ export const crmRouter = createRouter({
         await getDb().update(accounts).set(set).where(eq(accounts.id, input.id));
       }),
 
-    /** 删除客户，并先级联删除其联系人 */
+    /** 删除客户，同时解绑其联系人（保留人脉资产，不级联删除） */
     remove: adminWrite.input(idInput).mutation(async ({ input }) => {
       const db = getDb();
-      await db.delete(contacts).where(eq(contacts.accountId, input.id));
+      await db.update(contacts).set({ accountId: null }).where(eq(contacts.accountId, input.id));
       await db.delete(accounts).where(eq(accounts.id, input.id));
     }),
   }),
@@ -239,6 +239,7 @@ export const crmRouter = createRouter({
         if (p.referral !== undefined) set.referral = p.referral;
         if (p.tags !== undefined) set.tags = p.tags;
         if (p.emailKind !== undefined) set.emailKind = p.emailKind;
+        if (p.affiliation !== undefined) set.affiliation = p.affiliation;
         if (p.lastContactAt !== undefined) set.lastContactAt = p.lastContactAt;
         await getDb().update(contacts).set(set).where(eq(contacts.id, input.id));
       }),
@@ -261,7 +262,7 @@ export const crmRouter = createRouter({
           .orderBy(desc(opportunities.createdAt));
       }),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           accountId: z.number().int().positive(),
@@ -284,7 +285,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -335,6 +336,7 @@ export const crmRouter = createRouter({
         if (p.pocPassed !== undefined) set.pocPassed = p.pocPassed;
         if (p.ndaSigned !== undefined) set.ndaSigned = p.ndaSigned;
         if (p.contractSigned !== undefined) set.contractSigned = p.contractSigned;
+        if (Object.keys(set).length > 0) set.lastActivityAt = new Date();
 
         await getDb().update(opportunities).set(set).where(eq(opportunities.id, input.id));
       }),
@@ -357,6 +359,8 @@ export const crmRouter = createRouter({
       const staleBefore = dayFmt(addDays(new Date(), -14));
       const dueBefore = dayFmt(addDays(new Date(), 7));
 
+      const today = dayFmt(new Date());
+      const staleCutoff = new Date(`${staleBefore}T00:00:00`);
       for (const row of rows) {
         const amount = row.amountCny ? Number(row.amountCny) : 0;
         const stage = row.stage;
@@ -369,7 +373,9 @@ export const crmRouter = createRouter({
         weighted += amount * prob;
 
         if (stage !== "won" && stage !== "lost") {
-          if (!row.lastActivityAt || row.lastActivityAt < new Date(`${staleBefore}T00:00:00`)) {
+          const act = row.lastActivityAt ? new Date(row.lastActivityAt) : row.updatedAt;
+          const dueOverdue = row.nextActionDue != null && row.nextActionDue < today;
+          if (dueOverdue || act < staleCutoff) {
             staleCount += 1;
           }
           if (row.nextActionDue && row.nextActionDue <= dueBefore) {
@@ -399,7 +405,7 @@ export const crmRouter = createRouter({
           .orderBy(desc(activities.happenedAt)),
       ),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           subjectType: z.enum(["opportunity", "account"]),
@@ -438,7 +444,7 @@ export const crmRouter = createRouter({
         return getDb().select().from(samples).where(where).orderBy(desc(samples.id));
       }),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           opportunityId: z.number().int().positive().nullish(),
@@ -463,7 +469,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -495,7 +501,7 @@ export const crmRouter = createRouter({
   supplier: createRouter({
     list: authedQuery.query(() => getDb().select().from(suppliers).orderBy(asc(suppliers.name))),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           name: z.string().trim().min(1).max(255),
@@ -530,7 +536,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -789,7 +795,7 @@ export const crmRouter = createRouter({
       return items.sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
     }),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           type: z.enum(REL_TYPES),
@@ -818,7 +824,7 @@ export const crmRouter = createRouter({
       }),
 
     /** 推进/归档/恢复：直接设置某关系的阶段（终态=归档，非终态=进行中） */
-    setStage: adminWrite
+    setStage: authedQuery
       .input(
         z.object({
           type: z.enum(REL_TYPES),
@@ -850,7 +856,7 @@ export const crmRouter = createRouter({
   investor: createRouter({
     list: authedQuery.query(() => getDb().select().from(investors).orderBy(asc(investors.name))),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -957,12 +963,44 @@ export const crmRouter = createRouter({
 
   /** 跟进记录：entityType+entityId 挂回 accounts/suppliers/investors/contacts 四张表 */
   followup: createRouter({
-    /** 全部跟进，按日期倒序（各模块跟进页/看板最近跟进共用） */
+    /** 全部跟进，按日期倒序（各模块跟进页共用） */
     list: authedQuery.query(() =>
       getDb().select().from(followups).orderBy(desc(followups.followDate), desc(followups.id)),
     ),
 
-    create: adminWrite
+    /** 最近跟进（仅拉取前 N 条并按需批量解析主体名称，避免全表拉取） */
+    recent: authedQuery
+      .input(z.object({ limit: z.number().int().min(1).max(50).default(15) }).optional())
+      .query(async ({ input }) => {
+        const db = getDb();
+        const limit = input?.limit ?? 15;
+        const rows = await db
+          .select()
+          .from(followups)
+          .orderBy(desc(followups.followDate), desc(followups.id))
+          .limit(limit);
+        const byType: Record<string, number[]> = { account: [], supplier: [], investor: [], contact: [] };
+        for (const r of rows) {
+          if (byType[r.entityType]) byType[r.entityType].push(r.entityId);
+        }
+        const [accRows, supRows, invRows, conRows] = await Promise.all([
+          byType.account.length ? db.select({ id: accounts.id, name: accounts.name }).from(accounts).where(inArray(accounts.id, byType.account)) : [],
+          byType.supplier.length ? db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, byType.supplier)) : [],
+          byType.investor.length ? db.select({ id: investors.id, name: investors.name }).from(investors).where(inArray(investors.id, byType.investor)) : [],
+          byType.contact.length ? db.select({ id: contacts.id, name: contacts.name }).from(contacts).where(inArray(contacts.id, byType.contact)) : [],
+        ]);
+        const nameMap = new Map<string, string>();
+        for (const r of accRows) nameMap.set(`account:${r.id}`, r.name);
+        for (const r of supRows) nameMap.set(`supplier:${r.id}`, r.name);
+        for (const r of invRows) nameMap.set(`investor:${r.id}`, r.name);
+        for (const r of conRows) nameMap.set(`contact:${r.id}`, r.name);
+        return rows.map((r) => ({
+          ...r,
+          entityName: nameMap.get(`${r.entityType}:${r.entityId}`) ?? `#${r.entityId}`,
+        }));
+      }),
+
+    create: authedQuery
       .input(
         z.object({
           entityType: z.enum(FOLLOWUP_ENTITY_TYPES),
@@ -973,17 +1011,24 @@ export const crmRouter = createRouter({
         }),
       )
       .mutation(async ({ input }) => {
-        const [res] = await getDb().insert(followups).values({
+        const db = getDb();
+        const [res] = await db.insert(followups).values({
           entityType: input.entityType,
           entityId: input.entityId,
           title: input.title,
           followDate: input.followDate,
           note: input.note ?? null,
         });
+        await syncParentAfterFollowup(db, {
+          entityType: input.entityType,
+          entityId: input.entityId,
+          followDate: input.followDate,
+          title: input.title,
+        });
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),

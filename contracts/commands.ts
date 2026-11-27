@@ -23,6 +23,18 @@ export const CMD_OPP_STAGES = ["identify", "tech_discussion", "proposal_quote", 
 export const CMD_SAMPLE_STATUS = ["requested", "sent", "testing", "passed", "failed", "retest"] as const;
 export const CMD_RFQ_STATUS = ["asking", "comparing", "chosen", "dropped"] as const;
 export const CMD_SUPPLIER_EVENT_KINDS = ["delay", "quality", "service"] as const;
+export const CMD_FOLLOWUP_ENTITY_TYPES = ["account", "supplier", "investor", "contact"] as const;
+export const CMD_INVESTOR_STAGES = [
+  "to_contact", "contacted", "deck", "pitched", "dd", "ts", "closing",
+  "funded", "declined", "withdrawn",
+] as const;
+export const CMD_SUPPLIER_STAGES = [
+  "prospecting", "contacting", "quoting", "nda", "contract", "executing",
+  "completed", "terminated",
+] as const;
+export const CMD_OUTREACH_STAGES = [
+  "toContact", "invited", "meeting", "engaging", "signed", "closed",
+] as const;
 
 const id = z.number().int().positive();
 const minutes = z.number().int().min(0).max(1439);
@@ -152,6 +164,36 @@ export const intentsSchema = z.object({
           eventKind: z.enum(CMD_SUPPLIER_EVENT_KINDS),
           summary: z.string().trim().min(1).max(1000),
           impact: z.string().max(500).nullish(),
+        }),
+        z.object({
+          kind: z.literal("followup.log"),
+          entityType: z.enum(CMD_FOLLOWUP_ENTITY_TYPES),
+          entityId: id,
+          title: z.string().trim().min(1).max(200),
+          followDate: dayStr.optional(),
+          note: z.string().max(2000).nullish(),
+          nextActionAt: dayStr.nullish(),
+          createTask: z.boolean().optional(),
+        }),
+        z.object({
+          kind: z.literal("investor.stage"),
+          id,
+          stage: z.enum(CMD_INVESTOR_STAGES),
+          progressNote: z.string().max(2000).nullish(),
+          nextAction: z.string().max(500).nullish(),
+        }),
+        z.object({
+          kind: z.literal("supplier.stage"),
+          id,
+          stage: z.enum(CMD_SUPPLIER_STAGES),
+          ndaSigned: z.boolean().nullish(),
+          memo: z.string().max(2000).nullish(),
+        }),
+        z.object({
+          kind: z.literal("contact.outreach"),
+          id,
+          outreachStage: z.enum(CMD_OUTREACH_STAGES),
+          memo: z.string().max(2000).nullish(),
         }),
       ]),
     )
@@ -388,6 +430,48 @@ export const stepSchema = z.discriminatedUnion("kind", [
       summary: z.string().min(1).max(1000),
       impact: z.string().max(500).nullable(),
     }),
+  }),
+  z.object({
+    kind: z.literal("followup.log"),
+    label: z.string(),
+    followup: z.object({
+      entityType: z.enum(CMD_FOLLOWUP_ENTITY_TYPES),
+      entityId: z.number().int().positive(),
+      title: z.string().min(1).max(200),
+      followDate: dayStr,
+      note: z.string().max(2000).nullable(),
+      nextActionAt: dayStr.nullable(),
+      createTask: z.boolean(),
+    }),
+  }),
+  z.object({
+    kind: z.literal("investor.stage"),
+    label: z.string(),
+    id: z.number().int().positive(),
+    name: z.string(),
+    stage: z.enum(CMD_INVESTOR_STAGES),
+    progressNote: z.string().max(2000).nullable(),
+    nextAction: z.string().max(500).nullable(),
+    before: z.object({ stage: z.string() }),
+  }),
+  z.object({
+    kind: z.literal("supplier.stage"),
+    label: z.string(),
+    id: z.number().int().positive(),
+    name: z.string(),
+    stage: z.enum(CMD_SUPPLIER_STAGES),
+    ndaSigned: z.boolean().nullable(),
+    memo: z.string().max(2000).nullable(),
+    before: z.object({ stage: z.string() }),
+  }),
+  z.object({
+    kind: z.literal("contact.outreach"),
+    label: z.string(),
+    id: z.number().int().positive(),
+    name: z.string(),
+    outreachStage: z.enum(CMD_OUTREACH_STAGES),
+    memo: z.string().max(2000).nullable(),
+    before: z.object({ outreachStage: z.string().nullable() }),
   }),
 ]);
 

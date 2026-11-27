@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asc, eq } from "drizzle-orm";
-import { createRouter, authedQuery } from "./middleware";
+import { adminWrite, authedQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
 import { events, milestones } from "@db/schema";
 import { DAY_RE } from "./helpers";
@@ -40,7 +40,7 @@ export const eventRouter = createRouter({
         });
     }),
 
-  remove: authedQuery
+  remove: adminWrite
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       await getDb().delete(events).where(eq(events.id, input.id));
@@ -85,7 +85,7 @@ export const milestoneRouter = createRouter({
         .where(eq(milestones.id, input.id));
     }),
 
-  remove: authedQuery
+  remove: adminWrite
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       await getDb().delete(milestones).where(eq(milestones.id, input.id));

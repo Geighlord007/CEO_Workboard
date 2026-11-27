@@ -1,18 +1,27 @@
 import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2";
 import { env } from "../lib/env";
 import * as schema from "@db/schema";
 import * as relations from "@db/relations";
 
 const fullSchema = { ...schema, ...relations };
 
-let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
+function createInstance() {
+  const pool = mysql.createPool({
+    uri: env.databaseUrl,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10_000,
+    waitForConnections: true,
+    connectionLimit: 10,
+  });
+  return drizzle(pool, {
+    mode: "default",
+    schema: fullSchema,
+  });
+}
+
+let instance: ReturnType<typeof createInstance> | undefined;
 
 export function getDb() {
-  if (!instance) {
-    instance = drizzle(env.databaseUrl, {
-      mode: "default",
-      schema: fullSchema,
-    });
-  }
-  return instance;
+  return (instance ??= createInstance());
 }

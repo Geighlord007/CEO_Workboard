@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
+import { LangToggle } from "@/components/LocaleControls";
+import { useLocale } from "@/hooks/useLocale";
 import { ReportPage } from "@/components/crm/ReportPage";
 import { SamplesPage } from "@/components/crm/SamplesPage";
-import { CrmAiBar } from "@/components/crm/CrmAiBar";
+import { AiDrawer } from "@/components/dash/AiDrawer";
 import { FollowupsPage } from "@/components/modules/FollowupsPage";
 import { CustomersTable } from "@/components/modules/CustomersTable";
 import { OpportunitiesTable } from "@/components/modules/OpportunitiesTable";
@@ -41,59 +43,75 @@ type SubKey =
   | "customersTable" | "oppsTable" | "followupsBiz" | "samples"
   | "suppliersTable" | "followupsSup"
   | "investorsTable" | "followupsInv"
-  | "peopleTable"
+  | "peopleTable" | "followupsPeople"
   | "companies" | "fundingEvents"
   | "report";
 
-interface Sub { key: SubKey; label: string; el: (isAdmin: boolean) => React.ReactNode }
+interface Sub { key: SubKey; label: string; en: string; el: (isAdmin: boolean) => React.ReactNode }
 interface Module { key: ModuleKey; label: string; en: string; subs: Sub[] }
 
 const MODULES: Module[] = [
   {
     key: "business", label: "业务", en: "Business",
     subs: [
-      { key: "customersTable", label: "客户/合作方", el: (a) => <CustomersTable isAdmin={a} /> },
-      { key: "oppsTable", label: "商机", el: (a) => <OpportunitiesTable isAdmin={a} /> },
-      { key: "followupsBiz", label: "跟进", el: (a) => <FollowupsPage types={["account"]} isAdmin={a} /> },
-      { key: "samples", label: "样品", el: (a) => <SamplesPage isAdmin={a} /> },
+      { key: "customersTable", label: "客户/合作方", en: "Accounts", el: (a) => <CustomersTable isAdmin={a} /> },
+      { key: "oppsTable", label: "商机", en: "Opportunities", el: (a) => <OpportunitiesTable isAdmin={a} /> },
+      { key: "followupsBiz", label: "跟进", en: "Follow-ups", el: (a) => <FollowupsPage types={["account"]} isAdmin={a} /> },
+      { key: "samples", label: "样品", en: "Samples", el: (a) => <SamplesPage isAdmin={a} /> },
     ],
   },
   {
     key: "procurement", label: "采购", en: "Procurement",
     subs: [
-      { key: "suppliersTable", label: "供应商", el: (a) => <SuppliersTable isAdmin={a} /> },
-      { key: "followupsSup", label: "跟进", el: (a) => <FollowupsPage types={["supplier"]} isAdmin={a} /> },
+      { key: "suppliersTable", label: "供应商", en: "Suppliers", el: (a) => <SuppliersTable isAdmin={a} /> },
+      { key: "followupsSup", label: "跟进", en: "Follow-ups", el: (a) => <FollowupsPage types={["supplier"]} isAdmin={a} /> },
     ],
   },
   {
     key: "funding", label: "融资", en: "Funding",
     subs: [
-      { key: "investorsTable", label: "投资人/基金", el: (a) => <InvestorsTable isAdmin={a} /> },
-      { key: "followupsInv", label: "跟进", el: (a) => <FollowupsPage types={["investor"]} isAdmin={a} /> },
+      { key: "investorsTable", label: "投资人/基金", en: "Investors", el: (a) => <InvestorsTable isAdmin={a} /> },
+      { key: "followupsInv", label: "跟进", en: "Follow-ups", el: (a) => <FollowupsPage types={["investor"]} isAdmin={a} /> },
     ],
   },
   {
     key: "people", label: "人脉", en: "Network",
-    subs: [{ key: "peopleTable", label: "人脉簿", el: (a) => <PeopleTable isAdmin={a} /> }],
+    subs: [
+      { key: "peopleTable", label: "人脉簿", en: "Contacts", el: (a) => <PeopleTable isAdmin={a} /> },
+      { key: "followupsPeople", label: "跟进", en: "Follow-ups", el: (a) => <FollowupsPage types={["contact"]} isAdmin={a} /> },
+    ],
   },
   {
     key: "intel", label: "情报", en: "Intelligence",
     subs: [
-      { key: "companies", label: "公司档案", el: (a) => <CompaniesTable isAdmin={a} /> },
-      { key: "fundingEvents", label: "融资事件", el: (a) => <FundingEventsTable isAdmin={a} /> },
+      { key: "companies", label: "公司档案", en: "Companies", el: (a) => <CompaniesTable isAdmin={a} /> },
+      { key: "fundingEvents", label: "融资事件", en: "Funding Events", el: (a) => <FundingEventsTable isAdmin={a} /> },
     ],
   },
   {
     key: "report", label: "报表", en: "Reports",
-    subs: [{ key: "report", label: "周报/看板", el: () => <ReportPage /> }],
+    subs: [{ key: "report", label: "周报/看板", en: "Weekly Report", el: () => <ReportPage /> }],
   },
 ];
 
 export default function CrmPage() {
   const { user, isLoading, logout } = useAuth({ redirectOnUnauthenticated: true });
-  const [theme, toggleTheme] = useTheme();
+  useTheme();
+  const { isEn, t } = useLocale();
   const [mod, setMod] = useState<ModuleKey>("business");
   const [sub, setSub] = useState<SubKey>("customersTable");
+  const [aiOpen, setAiOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAiOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (isLoading) {
     return (
@@ -128,14 +146,14 @@ export default function CrmPage() {
           }}
         >
           <span className="nx-logo"><DotLogo /></span>
-          <Link to="/" className="nbtn" style={{ textDecoration: "none" }}>
-            ← 返回看板
+          <Link to="/" className="nbtn wb-desktop-only" style={{ textDecoration: "none" }}>
+            ← {t("Board", "返回看板")}
           </Link>
-          <span className="font-dot nx-brand" style={{ fontSize: 17, letterSpacing: "0.06em" }}>
-            WTC·CRM
+          <span className="font-dot nx-brand" style={{ fontSize: 17, letterSpacing: "-0.02em" }}>
+            WorkBoard · CRM
           </span>
           <span
-            className="nlabel"
+            className="nlabel wb-desktop-only"
             style={{
               color: isAdmin ? "var(--n-accent)" : "var(--n-dim)",
               border: "1px solid var(--n-border)",
@@ -143,38 +161,35 @@ export default function CrmPage() {
               padding: "2px 10px",
             }}
           >
-            {isAdmin ? "总助 · 可写" : "CEO · 只读"}
+            {isAdmin ? t("Admin · Full Access", "总助 · 全权限") : t("CEO · Edit (No Delete)", "CEO · 协作（防误删）")}
           </span>
           <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <LangToggle />
             <button
-              className="nbtn"
-              onClick={toggleTheme}
-              title="切换主题（T）"
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              className="nbtn wb-desktop-only"
+              onClick={() => setAiOpen(true)}
+              style={{
+                background: "#EEF0FD",
+                color: "#4B57E8",
+                borderColor: "#D8DDFB",
+                fontWeight: 600,
+              }}
             >
-              <i
-                style={{
-                  width: 7, height: 7, borderRadius: "50%",
-                  background: theme === "dark" ? "var(--n-text)" : "var(--n-accent)",
-                  display: "inline-block",
-                }}
-              />
-              {theme === "dark" ? "DARK" : "LIGHT"}
+              ✦ {t("Ask DB", "问底账")} <span style={{ opacity: 0.7, fontSize: 11, marginLeft: 4 }}>⌘K</span>
             </button>
-            <span className="nlabel" style={{ color: "var(--n-faint)" }}>
-              {user.name ?? "用户"}
+            <span className="nlabel wb-desktop-only" style={{ color: "var(--n-faint)" }}>
+              {user.name ?? t("User", "用户")}
             </span>
             <button className="nbtn" onClick={logout}>
-              退出
+              {t("Sign Out", "退出")}
             </button>
           </span>
         </header>
 
-        {/* AI 快捷栏 */}
-        {isAdmin && <CrmAiBar />}
+        <AiDrawer open={aiOpen} onClose={() => setAiOpen(false)} isAdmin={isAdmin} />
 
         {/* 一级模块：业务 / 采购 / 融资 / 人脉 / 情报 / 报表 */}
-        <nav style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        <nav className="wb-pill-scroll" style={{ marginBottom: 8 }}>
           {MODULES.map((m) => (
             <button
               key={m.key}
@@ -183,19 +198,18 @@ export default function CrmPage() {
               title={m.en}
               style={
                 mod === m.key
-                  ? { color: "var(--n-text)", borderColor: "#818cf8", boxShadow: "0 0 14px -6px rgba(129,140,248,0.9)" }
+                  ? { background: "#1F2128", color: "#FFFFFF", borderColor: "#1F2128" }
                   : undefined
               }
             >
-              {m.label}
-              <span style={{ opacity: 0.45, fontSize: 10, marginLeft: 6 }}>{m.en}</span>
+              {isEn ? m.en : m.label}
             </button>
           ))}
         </nav>
 
         {/* 二级子页 */}
         {activeModule.subs.length > 1 && (
-          <nav style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12, opacity: 0.95 }}>
+          <nav className="wb-pill-scroll" style={{ marginBottom: 12, opacity: 0.95 }}>
             {activeModule.subs.map((s) => (
               <button
                 key={s.key}
@@ -207,7 +221,7 @@ export default function CrmPage() {
                     : { opacity: 0.7 }
                 }
               >
-                {s.label}
+                {isEn ? s.en : s.label}
               </button>
             ))}
           </nav>
@@ -223,7 +237,7 @@ export default function CrmPage() {
 
       {/* 手机端：底部 Dock 占位 + Dock + 安装引导 */}
       <div className="nx-dock-gap" aria-hidden />
-      <MobileDock />
+      <MobileDock onOpenAi={() => setAiOpen(true)} />
       <InstallPwa />
     </div>
   );

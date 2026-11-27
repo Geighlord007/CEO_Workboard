@@ -30,6 +30,7 @@ const KIND_ZH: Record<string, string> = { company: "企业", institute: "研究�
 const CATEGORY_ZH: Record<string, string> = {
   gene_synthesis: "基因合成", primer: "引物", sequencing: "测序", reagent: "试剂",
   consumable: "耗材", equipment: "设备", cdmo: "CDMO", logistics: "物流", other: "其他",
+  cro_cmo: "仪器CRO/CMO", wet_lab: "湿实验", process_dev: "小试工艺开发",
 };
 const RISK_ZH: Record<string, string> = { H: "高", M: "中", L: "低" };
 const RISK_KEY: Record<string, string> = { 高: "H", 中: "M", 低: "L" };
@@ -112,6 +113,34 @@ function invRow(i: typeof investors.$inferSelect) {
   };
 }
 
+export interface FieldSpec<T> {
+  key: string;
+  col: keyof T;
+  parse?: (val: unknown, row: Record<string, unknown>) => unknown;
+}
+
+/**
+ * 局部更新安全构造器：仅当 payload 明确包含该字段且非 undefined 时写入，
+ * 避免 Google Sheets 只传部分列时把数据库已有字段覆写为 null。
+ */
+export function buildPartialRow<T extends Record<string, unknown>>(
+  raw: Record<string, unknown>,
+  specs: FieldSpec<T>[],
+): Partial<T> {
+  const out: Partial<T> = {};
+  for (const s of specs) {
+    if (!(s.key in raw) || raw[s.key] === undefined) continue;
+    const val = s.parse ? s.parse(raw[s.key], raw) : raw[s.key];
+    out[s.col] = val as T[keyof T];
+  }
+  return out;
+}
+
+const strOrNull = (v: unknown): string | null => {
+  const s = v == null ? "" : String(v).trim();
+  return s || null;
+};
+
 /* ---------------- 端点 ---------------- */
 export async function handleFetch(c: Context) {
   if (!authed(c)) return deny(c);
@@ -140,82 +169,131 @@ export async function handleCommit(c: Context) {
     investors: { inserted: [], updated: [] },
   };
 
-  type Acc = Partial<typeof accounts.$inferInsert>;
+  type Acc = typeof accounts.$inferInsert;
+  const accSpecs: FieldSpec<Acc>[] = [
+    { key: "name", col: "name", parse: (v) => String(v ?? "").trim() },
+    {
+      key: "type",
+      col: "relationshipType",
+      parse: (v) => (TYPE_KEY[String(v ?? "")] ?? (String(v ?? "") || "client")) as Acc["relationshipType"],
+    },
+    { key: "kind", col: "kind", parse: (v) => (KIND_KEY[String(v ?? "")] ?? String(v ?? "")) as Acc["kind"] },
+    { key: "industry", col: "industry", parse: strOrNull },
+    {
+      key: "stage",
+      col: "stage",
+      parse: (v, r) => {
+        const typeKey = TYPE_KEY[String(r.type ?? "")] ?? (String(r.type ?? "") || "client");
+        return stageFromZh(typeKey, v as string | null) as Acc["stage"];
+      },
+    },
+    { key: "website", col: "website", parse: strOrNull },
+    { key: "location", col: "location", parse: strOrNull },
+    { key: "source", col: "source", parse: strOrNull },
+    { key: "tags", col: "tags", parse: strOrNull },
+    { key: "nextActionAt", col: "nextActionAt", parse: strOrNull },
+    { key: "lastContactAt", col: "lastContactAt", parse: strOrNull },
+    { key: "external_id", col: "externalId", parse: strOrNull },
+  ];
   for (const raw of body.upserts.accounts ?? []) {
     const r = raw as Record<string, unknown>;
-    const typeKey = TYPE_KEY[String(r.type ?? "")] ?? String(r.type ?? "");
-    const row: Acc = {
-      name: String(r.name ?? "").trim(),
-      relationshipType: (typeKey || "client") as Acc["relationshipType"],
-      kind: (KIND_KEY[String(r.kind ?? "")] ?? String(r.kind ?? "")) as Acc["kind"],
-      industry: (r.industry as string) || null,
-      stage: stageFromZh(typeKey, r.stage as string | null) as Acc["stage"],
-      website: (r.website as string) || null,
-      location: (r.location as string) || null,
-      source: (r.source as string) || null,
-      tags: (r.tags as string) || null,
-      nextActionAt: (r.nextActionAt as string) || null,
-      lastContactAt: (r.lastContactAt as string) || null,
-      externalId: (r.external_id as string) || null,
-    };
+    const row = buildPartialRow<Acc>(r, accSpecs);
     const id = Number(r.wtc_id);
     if (id > 0 && !Number.isNaN(id)) {
-      await db.update(accounts).set(row).where(eq(accounts.id, id));
+      if (Object.keys(row).length > 0) {
+        await db.update(accounts).set(row).where(eq(accounts.id, id));
+      }
       out.accounts.updated.push(id);
-    } else if (row.name) {
-      const [res] = await db.insert(accounts).values(row as unknown as typeof accounts.$inferInsert);
+    } else if (typeof row.name === "string" && row.name) {
+      const [res] = await db.insert(accounts).values({
+        relationshipType: "client",
+        kind: "company",
+        stage: "prospect",
+        ...row,
+        name: row.name,
+      });
       out.accounts.inserted.push(Number(res.insertId));
     }
   }
 
-  type Sup = Partial<typeof suppliers.$inferInsert>;
+  type Sup = typeof suppliers.$inferInsert;
+  const supSpecs: FieldSpec<Sup>[] = [
+    { key: "name", col: "name", parse: (v) => String(v ?? "").trim() },
+    {
+      key: "category",
+      col: "category",
+      parse: (v) => {
+        const cat = String(v ?? "").trim();
+        return ((CATEGORY_KEY[cat] ?? cat) || null) as Sup["category"];
+      },
+    },
+    { key: "contactName", col: "contactName", parse: strOrNull },
+    { key: "contactPhone", col: "contactPhone", parse: strOrNull },
+    { key: "contactWechat", col: "contactWechat", parse: strOrNull },
+    { key: "stage", col: "stage", parse: (v) => stageFromZh("supplier", v as string | null) as Sup["stage"] },
+    {
+      key: "amountCny",
+      col: "amountCny",
+      parse: (v) => (v != null && String(v).trim() !== "" ? String(v).trim() : null),
+    },
+    { key: "startDate", col: "startDate", parse: strOrNull },
+    { key: "endDate", col: "endDate", parse: strOrNull },
+    { key: "accountTerms", col: "accountTerms", parse: strOrNull },
+    {
+      key: "risk",
+      col: "risk",
+      parse: (v) => {
+        const rk = String(v ?? "").trim();
+        return ((RISK_KEY[rk] ?? rk) || null) as Sup["risk"];
+      },
+    },
+    { key: "memo", col: "memo", parse: strOrNull },
+    { key: "external_id", col: "externalId", parse: strOrNull },
+  ];
   for (const raw of body.upserts.suppliers ?? []) {
     const r = raw as Record<string, unknown>;
-    const cat = String(r.category ?? "");
-    const rk = String(r.risk ?? "");
-    const row: Sup = {
-      name: String(r.name ?? "").trim(),
-      category: ((CATEGORY_KEY[cat] ?? cat) || null) as Sup["category"],
-      contactName: (r.contactName as string) || null,
-      contactPhone: (r.contactPhone as string) || null,
-      contactWechat: (r.contactWechat as string) || null,
-      stage: stageFromZh("supplier", r.stage as string | null) as Sup["stage"],
-      amountCny: r.amountCny != null && String(r.amountCny) !== "" ? String(r.amountCny) : null,
-      startDate: (r.startDate as string) || null,
-      endDate: (r.endDate as string) || null,
-      accountTerms: (r.accountTerms as string) || null,
-      risk: ((RISK_KEY[rk] ?? rk) || null) as Sup["risk"],
-      memo: (r.memo as string) || null,
-      externalId: (r.external_id as string) || null,
-    };
+    const row = buildPartialRow<Sup>(r, supSpecs);
     const id = Number(r.wtc_id);
     if (id > 0 && !Number.isNaN(id)) {
-      await db.update(suppliers).set(row).where(eq(suppliers.id, id));
+      if (Object.keys(row).length > 0) {
+        await db.update(suppliers).set(row).where(eq(suppliers.id, id));
+      }
       out.suppliers.updated.push(id);
-    } else if (row.name) {
-      const [res] = await db.insert(suppliers).values(row as unknown as typeof suppliers.$inferInsert);
+    } else if (typeof row.name === "string" && row.name) {
+      const [res] = await db.insert(suppliers).values({
+        stage: "contacting",
+        ...row,
+        name: row.name,
+      });
       out.suppliers.inserted.push(Number(res.insertId));
     }
   }
 
-  type Inv = Partial<typeof investors.$inferInsert>;
+  type Inv = typeof investors.$inferInsert;
+  const invSpecs: FieldSpec<Inv>[] = [
+    { key: "name", col: "name", parse: (v) => String(v ?? "").trim() },
+    { key: "firm", col: "firm", parse: strOrNull },
+    { key: "contactName", col: "contactName", parse: strOrNull },
+    { key: "tags", col: "tags", parse: strOrNull },
+    { key: "stage", col: "stage", parse: (v) => stageFromZh("investor", v as string | null) as Inv["stage"] },
+    { key: "memo", col: "memo", parse: strOrNull },
+    { key: "external_id", col: "externalId", parse: strOrNull },
+  ];
   for (const raw of body.upserts.investors ?? []) {
     const r = raw as Record<string, unknown>;
-    const row: Inv = {
-      name: String(r.name ?? "").trim(),
-      firm: (r.firm as string) || null,
-      contactName: (r.contactName as string) || null,
-      tags: (r.tags as string) || null,
-      stage: stageFromZh("investor", r.stage as string | null) as Inv["stage"],
-      memo: (r.memo as string) || null,
-      externalId: (r.external_id as string) || null,
-    };
+    const row = buildPartialRow<Inv>(r, invSpecs);
     const id = Number(r.wtc_id);
     if (id > 0 && !Number.isNaN(id)) {
-      await db.update(investors).set(row).where(eq(investors.id, id));
+      if (Object.keys(row).length > 0) {
+        await db.update(investors).set(row).where(eq(investors.id, id));
+      }
       out.investors.updated.push(id);
-    } else if (row.name) {
-      const [res] = await db.insert(investors).values(row as unknown as typeof investors.$inferInsert);
+    } else if (typeof row.name === "string" && row.name) {
+      const [res] = await db.insert(investors).values({
+        stage: "to_contact",
+        ...row,
+        name: row.name,
+      });
       out.investors.inserted.push(Number(res.insertId));
     }
   }

@@ -23,6 +23,7 @@ import {
   Search, SlidersHorizontal, Columns3, Download, ArrowUpDown, ArrowUp, ArrowDown,
   X, Pencil, ChevronLeft, ChevronRight, Rows3, Rows2, RefreshCw,
 } from "lucide-react";
+import { useLocale } from "@/hooks/useLocale";
 import { downloadCsv, stamp, type CsvCell } from "./exportCsv";
 
 /* ------------------------------------------------------------------ */
@@ -123,19 +124,21 @@ function str(v: unknown): string {
   return String(v);
 }
 
-function cellText<T>(col: Column<T>, row: T): string {
+function cellText<T>(col: Column<T>, row: T, isEn: boolean): string {
   if (col.exportValue) return str(col.exportValue(row));
   const v = col.value(row);
   if (col.type === "enum") {
     const o = col.options?.find((x) => x.value === str(v));
-    return o ? (o.en ? `${o.zh} (${o.en})` : o.zh) : str(v);
+    if (!o) return str(v);
+    return isEn && o.en ? o.en : (o.en ? `${o.zh} (${o.en})` : o.zh);
   }
   if (col.type === "money") return fmtMoney(v);
-  if (col.type === "boolean") return v ? "是" : "否";
+  if (col.type === "boolean") return v ? (isEn ? "Yes" : "是") : (isEn ? "No" : "否");
   return str(v);
 }
 
-function headerText<T>(col: Column<T>): string {
+function headerText<T>(col: Column<T>, isEn: boolean): string {
+  if (isEn) return col.en ?? col.zh;
   return col.en ? `${col.zh} (${col.en})` : col.zh;
 }
 
@@ -150,8 +153,8 @@ export function DataTable<T>({
   loading,
   storageKey,
   exportName,
-  emptyTitle = "暂无数据",
-  emptyHint = "点击右上角新建，或先导入数据",
+  emptyTitle,
+  emptyHint,
   onCellEdit,
   onRowClick,
   selectable,
@@ -162,6 +165,11 @@ export function DataTable<T>({
   pageSizeOptions = [25, 50, 100, 500],
   maxHeight = "calc(100dvh - 250px)",
 }: DataTableProps<T>) {
+  const { isEn, t } = useLocale();
+  const colLabel = (col: Column<T>) => (isEn && col.en ? col.en : col.zh);
+  const optLabel = (o: ColumnOption) => (isEn && o.en ? o.en : o.zh);
+  const resolvedEmptyTitle = emptyTitle ?? t("No records yet", "暂无数据");
+  const resolvedEmptyHint = emptyHint ?? t("Click add or import data first", "点击右上角新建，或先导入数据");
   const data = React.useMemo(() => rows ?? [], [rows]);
 
   /* ---------- 持久化：列显示 / 密度 / 页长 ---------- */
@@ -342,14 +350,14 @@ export function DataTable<T>({
       await onCellEdit(row, col.key, value === "" ? null : value);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      toast.error(`保存失败：${msg}`);
+      toast.error(t(`Save failed: ${msg}`, `保存失败：${msg}`));
     }
   };
 
   /* ---------- 导出 ---------- */
   const exportRows = (list: T[], suffix: string) => {
-    const headers = visibleCols.map(headerText);
-    const body = list.map((r) => visibleCols.map((c) => cellText(c, r)));
+    const headers = visibleCols.map((c) => headerText(c, isEn));
+    const body = list.map((r) => visibleCols.map((c) => cellText(c, r, isEn)));
     downloadCsv(`${exportName}-${suffix}-${stamp()}.csv`, headers, body);
   };
 
@@ -374,7 +382,7 @@ export function DataTable<T>({
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索…"
+            placeholder={t("Search...", "搜索…")}
             className="h-9 w-56 pl-8"
           />
         </div>
@@ -384,7 +392,7 @@ export function DataTable<T>({
             <PopoverTrigger asChild>
               <Button variant="outline" size="sm" className="h-9 gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                筛选
+                {t("Filter", "筛选")}
                 {Object.keys(filters).length > 0 && (
                   <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px]">
                     {Object.keys(filters).length}
@@ -395,7 +403,7 @@ export function DataTable<T>({
             <PopoverContent align="start" className="w-80 space-y-3 p-3">
               {filterable.map((col) => (
                 <div key={col.key} className="space-y-1.5">
-                  <div className="text-xs font-medium opacity-70">{headerText(col)}</div>
+                  <div className="text-xs font-medium opacity-70">{headerText(col, isEn)}</div>
                   {col.type === "enum" || (col.type === "tags" && col.options) ? (
                     <div className="flex max-h-40 flex-wrap gap-1 overflow-auto">
                       {(col.options ?? []).map((o) => {
@@ -424,9 +432,9 @@ export function DataTable<T>({
                                 ? "border-primary bg-primary/15 text-foreground"
                                 : "border-border opacity-70 hover:opacity-100",
                             )}
-                            title={o.en}
+                            title={isEn ? o.zh : o.en}
                           >
-                            {o.zh}
+                            {optLabel(o)}
                           </button>
                         );
                       })}
@@ -443,7 +451,7 @@ export function DataTable<T>({
                             return nf;
                           })
                         }
-                        placeholder="包含…"
+                        placeholder={t("Contains...", "包含…")}
                         className="h-8"
                       />
                     </div>
@@ -451,7 +459,7 @@ export function DataTable<T>({
                 </div>
               ))}
               <Button variant="ghost" size="sm" className="w-full" onClick={() => setFilters({})}>
-                清除全部筛选
+                {t("Clear all filters", "清除全部筛选")}
               </Button>
             </PopoverContent>
           </Popover>
@@ -461,7 +469,7 @@ export function DataTable<T>({
           <PopoverTrigger asChild>
             <Button variant="outline" size="sm" className="h-9 gap-1.5">
               <Columns3 className="h-3.5 w-3.5" />
-              列
+              {t("Columns", "列")}
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="max-h-96 w-72 overflow-auto p-2">
@@ -473,8 +481,8 @@ export function DataTable<T>({
                     setColState((cs) => cs.map((c) => (c.key === col.key ? { ...c, visible: !!v } : c)))
                   }
                 />
-                <span className="flex-1 truncate text-xs" title={col.en}>
-                  {headerText(col)}
+                <span className="flex-1 truncate text-xs" title={isEn ? col.zh : col.en}>
+                  {headerText(col, isEn)}
                 </span>
                 <button
                   type="button"
@@ -512,7 +520,7 @@ export function DataTable<T>({
               className="mt-1 w-full"
               onClick={() => setColState(columns.map((c) => ({ key: c.key, visible: !c.hiddenByDefault })))}
             >
-              恢复默认列
+              {t("Reset default columns", "恢复默认列")}
             </Button>
           </PopoverContent>
         </Popover>
@@ -522,7 +530,7 @@ export function DataTable<T>({
           size="sm"
           className="h-9"
           onClick={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
-          title={density === "compact" ? "切换为舒适行高" : "切换为紧凑行高"}
+          title={density === "compact" ? t("Switch to comfortable rows", "切换为舒适行高") : t("Switch to compact rows", "切换为紧凑行高")}
         >
           {density === "compact" ? <Rows2 className="h-3.5 w-3.5" /> : <Rows3 className="h-3.5 w-3.5" />}
         </Button>
@@ -531,41 +539,41 @@ export function DataTable<T>({
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="h-9 gap-1.5">
               <Download className="h-3.5 w-3.5" />
-              下载
+              {t("Export", "下载")}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
-            <DropdownMenuLabel className="text-xs">导出为 CSV（Excel 可直接打开）</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs">{t("Export CSV (Excel compatible)", "导出为 CSV（Excel 可直接打开）")}</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => exportRows(sorted, "当前视图")}>
-              当前筛选结果（{sorted.length} 行）
+            <DropdownMenuItem onClick={() => exportRows(sorted, isEn ? "filtered" : "当前视图")}>
+              {t(`Filtered view (${sorted.length} rows)`, `当前筛选结果（${sorted.length} 行）`)}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => exportRows(data, "全部")}>
-              全部数据（{data.length} 行）
+            <DropdownMenuItem onClick={() => exportRows(data, isEn ? "all" : "全部")}>
+              {t(`All records (${data.length} rows)`, `全部数据（${data.length} 行）`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
 
         {onRefresh && (
-          <Button variant="outline" size="sm" className="h-9" onClick={onRefresh} title="刷新">
+          <Button variant="outline" size="sm" className="h-9" onClick={onRefresh} title={t("Refresh", "刷新")}>
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
         )}
 
         <div className="ml-auto flex items-center gap-2 text-xs opacity-70">
           <span>
-            显示 {sorted.length === 0 ? 0 : (curPage - 1) * pageSize + 1}–
-            {Math.min(curPage * pageSize, sorted.length)} / 共 {sorted.length} 条
-            {sorted.length !== data.length && `（全库 ${data.length}）`}
+            {t("Showing", "显示")} {sorted.length === 0 ? 0 : (curPage - 1) * pageSize + 1}–
+            {Math.min(curPage * pageSize, sorted.length)} {t("of", "/ 共")} {sorted.length}{isEn ? "" : " 条"}
+            {sorted.length !== data.length && t(` (${data.length} total)`, `（全库 ${data.length}）`)}
           </span>
           <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
-            <SelectTrigger className="h-8 w-[92px] text-xs">
+            <SelectTrigger className="h-8 w-[96px] text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {pageSizeOptions.map((n) => (
                 <SelectItem key={n} value={String(n)} className="text-xs">
-                  {n} 行/页
+                  {n} {t("/ page", "行/页")}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -582,13 +590,16 @@ export function DataTable<T>({
             if (!col) return null;
             const label =
               f.kind === "enum"
-                ? f.values.map((v) => col.options?.find((o) => o.value === v)?.zh ?? v).join(" / ")
+                ? f.values.map((v) => {
+                    const o = col.options?.find((opt) => opt.value === v);
+                    return o ? optLabel(o) : v;
+                  }).join(" / ")
                 : f.kind === "text"
-                  ? `含「${f.q}」`
+                  ? t(`contains "${f.q}"`, `含「${f.q}」`)
                   : `${f.min ?? ""}~${f.max ?? ""}`;
             return (
               <Badge key={key} variant="secondary" className="gap-1 py-1 text-[11px]">
-                {col.zh}: {label}
+                {colLabel(col)}: {label}
                 <button
                   type="button"
                   onClick={() =>
@@ -605,7 +616,7 @@ export function DataTable<T>({
             );
           })}
           <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setFilters({})}>
-            清除
+            {t("Clear", "清除")}
           </Button>
         </div>
       )}
@@ -613,10 +624,10 @@ export function DataTable<T>({
       {/* 批量操作条 */}
       {selectable && selRows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
-          <span className="text-xs">已选 {selRows.length} 条</span>
+          <span className="text-xs">{t(`${selRows.length} selected`, `已选 ${selRows.length} 条`)}</span>
           {bulkActions?.(selRows, clearSel)}
           <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={clearSel}>
-            取消选择
+            {t("Clear selection", "取消选择")}
           </Button>
         </div>
       )}
@@ -650,17 +661,17 @@ export function DataTable<T>({
                     key={col.key}
                     className={cn(headPad, "relative whitespace-nowrap text-xs", col.align === "right" && "text-right")}
                     style={{ width: w }}
-                    title={col.en}
+                    title={isEn ? col.zh : col.en}
                   >
                     {col.noSort ? (
-                      <span>{col.zh}</span>
+                      <span>{colLabel(col)}</span>
                     ) : (
                       <button
                         type="button"
                         className="inline-flex items-center gap-1 hover:opacity-80"
                         onClick={() => toggleSort(col.key)}
                       >
-                        {col.zh}
+                        {colLabel(col)}
                         {active ? (
                           sort?.dir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
                         ) : (
@@ -671,7 +682,7 @@ export function DataTable<T>({
                     <span
                       role="separator"
                       aria-orientation="vertical"
-                      title="拖拽调整列宽"
+                      title={t("Drag to resize column", "拖拽调整列宽")}
                       className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize select-none hover:bg-primary/40"
                       onMouseDown={(e) => startResize(e, col.key, w ?? 120)}
                       onClick={(e) => e.stopPropagation()}
@@ -698,13 +709,13 @@ export function DataTable<T>({
               <TableRow>
                 <TableCell colSpan={visibleCols.length + (selectable ? 1 : 0)} className="py-14 text-center">
                   <div className="space-y-1">
-                    <div className="text-sm font-medium">{data.length === 0 ? emptyTitle : "没有匹配的记录"}</div>
+                    <div className="text-sm font-medium">{data.length === 0 ? resolvedEmptyTitle : t("No matching records", "没有匹配的记录")}</div>
                     <div className="text-xs opacity-60">
-                      {data.length === 0 ? emptyHint : "试试放宽筛选条件"}
+                      {data.length === 0 ? resolvedEmptyHint : t("Try broadening your filters", "试试放宽筛选条件")}
                     </div>
                     {data.length > 0 && (
                       <Button variant="outline" size="sm" className="mt-2" onClick={() => { setQ(""); setFilters({}); }}>
-                        清除搜索与筛选
+                        {t("Clear search & filters", "清除搜索与筛选")}
                       </Button>
                     )}
                   </div>
@@ -759,7 +770,7 @@ export function DataTable<T>({
                                 <SelectContent>
                                   {col.options.map((o) => (
                                     <SelectItem key={o.value} value={o.value} className="text-xs">
-                                      {o.en ? `${o.zh} (${o.en})` : o.zh}
+                                      {optLabel(o)}
                                     </SelectItem>
                                   ))}
                                 </SelectContent>
@@ -792,14 +803,14 @@ export function DataTable<T>({
                           ) : (
                             <div className="group/cell flex items-center gap-1.5">
                               <div className="min-w-0 flex-1">
-                                {col.render ? col.render(row, v) : <DefaultCell col={col} v={v} />}
+                                {col.render ? col.render(row, v) : <DefaultCell col={col} v={v} isEn={isEn} />}
                               </div>
                               {onCellEdit && col.editable && (
                                 <button
                                   type="button"
                                   className="opacity-0 transition group-hover/cell:opacity-50 hover:!opacity-100"
                                   onClick={(e) => { e.stopPropagation(); startEdit(row, col); }}
-                                  title="编辑"
+                                  title={t("Edit", "编辑")}
                                 >
                                   <Pencil className="h-3 w-3" />
                                 </button>
@@ -824,7 +835,7 @@ export function DataTable<T>({
             <ChevronLeft className="h-3.5 w-3.5" />
           </Button>
           <span className="opacity-70">
-            第 {curPage} / {pageCount} 页
+            {t(`Page ${curPage} / ${pageCount}`, `第 ${curPage} / ${pageCount} 页`)}
           </span>
           <Button variant="outline" size="sm" className="h-8" disabled={curPage >= pageCount} onClick={() => setPage(curPage + 1)}>
             <ChevronRight className="h-3.5 w-3.5" />
@@ -835,14 +846,14 @@ export function DataTable<T>({
   );
 }
 
-function DefaultCell<T>({ col, v }: { col: Column<T>; v: unknown }) {
+function DefaultCell<T>({ col, v, isEn }: { col: Column<T>; v: unknown; isEn: boolean }) {
   if (v === null || v === undefined || v === "") return <span className="opacity-30">—</span>;
   switch (col.type) {
     case "enum": {
       const o = col.options?.find((x) => x.value === str(v));
       return (
-        <Badge variant="outline" className="font-normal" title={o?.en}>
-          {o?.zh ?? str(v)}
+        <Badge variant="outline" className="font-normal" title={isEn ? o?.zh : o?.en}>
+          {o ? (isEn && o.en ? o.en : o.zh) : str(v)}
         </Badge>
       );
     }
@@ -850,9 +861,9 @@ function DefaultCell<T>({ col, v }: { col: Column<T>; v: unknown }) {
       const parts = str(v).split(",").map((s) => s.trim()).filter(Boolean);
       return (
         <div className="flex flex-wrap gap-1">
-          {parts.slice(0, 3).map((t) => (
-            <Badge key={t} variant="secondary" className="font-normal">
-              {t}
+          {parts.slice(0, 3).map((tag) => (
+            <Badge key={tag} variant="secondary" className="font-normal">
+              {tag}
             </Badge>
           ))}
           {parts.length > 3 && <span className="text-xs opacity-50">+{parts.length - 3}</span>}
@@ -864,7 +875,7 @@ function DefaultCell<T>({ col, v }: { col: Column<T>; v: unknown }) {
     case "number":
       return <span className="tabular-nums">{str(v)}</span>;
     case "boolean":
-      return <Badge variant={v ? "default" : "outline"}>{v ? "是" : "否"}</Badge>;
+      return <Badge variant={v ? "default" : "outline"}>{v ? (isEn ? "Yes" : "是") : (isEn ? "No" : "否")}</Badge>;
     case "link": {
       const s = str(v);
       return (

@@ -95,8 +95,12 @@ export const OUTREACH_STAGE_META: Record<string, { zh: string; en: string }> = {
   closed: { zh: "结束", en: "Closed" },
 };
 
-/** 中英并列标签：中文为主，英文在括号内 */
+/** 中英并列标签：浏览器英文模式下优先显示英文；中文/服务端保留双语 */
 export function dual(zh: string, en?: string): string {
+  const doc = (globalThis as { document?: { documentElement?: { lang?: string } } }).document;
+  if (doc?.documentElement?.lang === "en" && en) {
+    return en;
+  }
   return en && en !== zh ? `${zh} (${en})` : zh;
 }
 

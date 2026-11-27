@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocale } from "@/hooks/useLocale";
 
 /**
  * PWA 安装引导（仅手机、非独立运行模式显示）
@@ -7,7 +8,7 @@ import { useEffect, useState } from "react";
  *  - 已安装 / 已关闭 → 不再打扰（记忆在 localStorage）
  */
 
-const KEY = "wtc-install-closed";
+const KEY = "workboard-install-closed";
 
 declare global {
   interface BeforeInstallPromptEvent extends Event {
@@ -20,6 +21,7 @@ declare global {
 }
 
 export function InstallPwa() {
+  const { isEn, t } = useLocale();
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(KEY) === "1";
@@ -28,7 +30,12 @@ export function InstallPwa() {
     }
   });
   const [installed, setInstalled] = useState(false);
-  const [standalone, setStandalone] = useState(false);
+  const [standalone] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      (window.matchMedia("(display-mode: standalone)").matches ||
+        (navigator as { standalone?: boolean }).standalone === true),
+  );
   const [isMobile, setIsMobile] = useState(false);
   const [evt, setEvt] = useState<BeforeInstallPromptEvent | null>(null);
   const [manual, setManual] = useState(false);
@@ -39,13 +46,6 @@ export function InstallPwa() {
     upd();
     mq.addEventListener("change", upd);
     return () => mq.removeEventListener("change", upd);
-  }, []);
-
-  useEffect(() => {
-    const sm =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      (navigator as { standalone?: boolean }).standalone === true;
-    setStandalone(sm);
   }, []);
 
   useEffect(() => {
@@ -92,13 +92,17 @@ export function InstallPwa() {
     <div className="nx-install" role="note">
       <span className="nx-install-txt">
         {manual ? (
-          <>
-            打开浏览器右上角 <b>菜单</b> → <b>安装应用 / 添加到主屏幕</b>，即可像 App 一样使用
-          </>
+          isEn ? (
+            <>Open browser <b>Menu</b> → <b>Add to Home Screen / Install</b> for full-screen app mode</>
+          ) : (
+            <>打开浏览器右上角 <b>菜单</b> → <b>安装应用 / 添加到主屏幕</b>，即可像 App 一样使用</>
+          )
         ) : (
-          <>
-            把 <b>WTC</b> 装到手机桌面 · 全屏霓虹 + 离线可用
-          </>
+          isEn ? (
+            <>Install <b>WorkBoard</b> to your home screen for quick full-screen access</>
+          ) : (
+            <>把 <b>WorkBoard</b> 装到手机桌面 · 独立全屏 + 随时可用</>
+          )
         )}
       </span>
       <button
@@ -106,12 +110,12 @@ export function InstallPwa() {
         onClick={manual ? close : install}
         style={{ flex: "none", padding: "6px 14px", fontSize: 11 }}
       >
-        {manual ? "知道了" : "安装"}
+        {manual ? t("Got it", "知道了") : t("Install", "安装")}
       </button>
       <button
         className="nicon"
         onClick={close}
-        aria-label="关闭提示"
+        aria-label={t("Dismiss prompt", "关闭提示")}
         style={{ flex: "none", fontSize: 15, lineHeight: 1, padding: "4px 7px" }}
       >
         ×

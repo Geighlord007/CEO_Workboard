@@ -9,12 +9,15 @@ import {
   todayStr,
   WEEKDAYS_CN,
 } from "@/lib/dates";
-import { EVENT_KIND_LABEL } from "@contracts/dash";
+import { eventKindLabel, useLocale } from "@/hooks/useLocale";
+
+const WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
 const SEL_KEY = "wtc-seldate";
 
-/** 月历：红点标记事项，今天红色高亮，点击日期显示事项与距目标日天数 */
-export function CalendarCard({ compact }: { compact: boolean }) {
+export function CalendarCard({ compact, isAdmin = true }: { compact: boolean; isAdmin?: boolean }) {
+  const { locale, isEn, t } = useLocale();
+  const weekdays = isEn ? WEEKDAYS_EN : WEEKDAYS_CN;
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const [sel, setSel] = useState<string>(() => {
@@ -23,6 +26,33 @@ export function CalendarCard({ compact }: { compact: boolean }) {
     } catch {
       return todayStr();
     }
+  });
+  const [adding, setAdding] = useState(false);
+  const [evTitle, setEvTitle] = useState("");
+  const [evKind, setEvKind] = useState<"meeting" | "milestone" | "deadline" | "trip" | "other">("meeting");
+  const [evStart, setEvStart] = useState("");
+  const [evEnd, setEvEnd] = useState("");
+  const [confirmDelId, setConfirmDelId] = useState<number | null>(null);
+
+  const utils = trpc.useUtils();
+  const refreshEvents = () => {
+    void utils.event.list.invalidate();
+    void utils.ai.briefing.invalidate();
+  };
+  const createEv = trpc.event.create.useMutation({
+    onSuccess: () => {
+      refreshEvents();
+      setEvTitle("");
+      setEvStart("");
+      setEvEnd("");
+      setAdding(false);
+    },
+  });
+  const removeEv = trpc.event.remove.useMutation({
+    onSuccess: () => {
+      refreshEvents();
+      setConfirmDelId(null);
+    },
   });
 
   const { data: events } = trpc.event.list.useQuery();
@@ -87,8 +117,8 @@ export function CalendarCard({ compact }: { compact: boolean }) {
           {ym.y}.{pad2(ym.m + 1)}
         </span>
         <span>
-          <button className="nicon" onClick={() => nav(-1)} aria-label="上一月">◀</button>
-          <button className="nicon" onClick={() => nav(1)} aria-label="下一月">▶</button>
+          <button className="nicon" onClick={() => nav(-1)} aria-label={t("Previous month", "上一月")}>◀</button>
+          <button className="nicon" onClick={() => nav(1)} aria-label={t("Next month", "下一月")}>▶</button>
         </span>
       </div>
 
@@ -96,14 +126,14 @@ export function CalendarCard({ compact }: { compact: boolean }) {
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(7, 1fr)",
-          gap: 2,
-          marginTop: 6,
+          gap: 3,
+          marginTop: 8,
           flex: compact ? undefined : 1,
           alignContent: "start",
         }}
       >
-        {WEEKDAYS_CN.map((w) => (
-          <div key={w} className="nlabel" style={{ textAlign: "center", fontSize: 9, letterSpacing: "0.1em" }}>
+        {weekdays.map((w) => (
+          <div key={w} className="nlabel" style={{ textAlign: "center", fontSize: 10 }}>
             {w}
           </div>
         ))}
@@ -122,8 +152,8 @@ export function CalendarCard({ compact }: { compact: boolean }) {
                 border: "none",
                 background: isToday ? "var(--n-accent)" : isSel ? "var(--n-card2)" : "transparent",
                 color: isToday ? "#fff" : "var(--n-text)",
-                borderRadius: 4,
-                padding: "2px 0 3px",
+                borderRadius: 6,
+                padding: "4px 0",
                 cursor: "pointer",
                 display: "flex",
                 flexDirection: "column",
@@ -131,10 +161,10 @@ export function CalendarCard({ compact }: { compact: boolean }) {
                 gap: 2,
                 outline: isSel && !isToday ? "1px solid var(--n-dim)" : "none",
                 font: "inherit",
-                fontSize: 10,
+                fontSize: 11.5,
                 lineHeight: 1.2,
               }}
-              aria-label={`${ds}${evs ? `，${evs.length} 项事项` : ""}`}
+              aria-label={`${ds}${evs ? ` (${evs.length})` : ""}`}
             >
               <span>{d}</span>
               <span style={{ display: "flex", gap: 1.5, height: 3, alignItems: "center" }}>
@@ -151,45 +181,84 @@ export function CalendarCard({ compact }: { compact: boolean }) {
       </div>
 
       {/* 选中日期详情：当日事项 + 距最近目标日天数 */}
-      <div style={{ marginTop: 8, borderTop: "1px dashed var(--n-border)", paddingTop: 6, minHeight: 0, overflow: "auto", flex: compact ? 1 : undefined }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+      <div style={{ marginTop: 10, borderTop: "1px solid #F1F2F4", paddingTop: 8, minHeight: 0, overflow: "auto", flex: compact ? 1 : undefined }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
           <span className="nlabel">
-            {sel.slice(5).replace("-", ".")} · 周{WEEKDAYS_CN[(parseDay(sel).getDay() + 6) % 7]}
+            {sel.slice(5).replace("-", ".")} · {isEn ? weekdays[(parseDay(sel).getDay() + 6) % 7] : `周${weekdays[(parseDay(sel).getDay() + 6) % 7]}`}
           </span>
           {nextMilestone && (
             <span className="nlabel">
-              距 {nextMilestone.title}{" "}
+              {nextMilestone.title}{" "}
               <b className="font-dot" style={{ color: "var(--n-accent)", fontSize: 12 }}>
-                {diffDays(sel, nextMilestone.targetDate)}
-              </b>{" "}
-              天
+                {diffDays(sel, nextMilestone.targetDate)}d
+              </b>
             </span>
           )}
         </div>
-        <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 3 }}>
+        <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
           {selEvents.length === 0 && selTasks.length === 0 && (
-            <span style={{ color: "var(--n-faint)", fontSize: 10 }}>— 无事项 —</span>
+            <span style={{ color: "var(--n-faint)", fontSize: 12 }}>{t("— No events —", "— 无事项 —")}</span>
           )}
           {selEvents.map((e) => (
-            <div key={e.id} style={{ display: "flex", gap: 6, fontSize: 10, alignItems: "baseline" }}>
-              <span style={{ color: "var(--n-dim)", flex: "none", width: 58 }}>
-                {e.startMin != null ? minToHHMM(e.startMin) : "全天"}
+            <div key={e.id} style={{ display: "flex", gap: 6, fontSize: 12, alignItems: "center" }}>
+              <span style={{ color: "var(--n-dim)", flex: "none", width: 52 }}>
+                {e.startMin != null ? minToHHMM(e.startMin) : t("All day", "全天")}
               </span>
               <span style={{ color: "var(--n-faint)", flex: "none" }}>
-                [{EVENT_KIND_LABEL[e.kind] ?? "事项"}]
+                [{eventKindLabel(e.kind, locale)}]
               </span>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.title}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{e.title}</span>
+              {isAdmin && (
+                confirmDelId === e.id ? (
+                  <button className="nbtn" style={{ padding: "1px 6px", fontSize: 10, color: "#D64545", borderColor: "#F5C2C2" }} onClick={() => removeEv.mutate({ id: e.id })}>{t("Delete?", "确认删")}</button>
+                ) : (
+                  <button className="nicon nicon-danger" style={{ fontSize: 11, opacity: 0.75 }} title={t("Delete event", "删除日程")} onClick={() => setConfirmDelId(e.id)}>×</button>
+                )
+              )}
             </div>
           ))}
-          {selTasks.map((t) => (
-            <div key={`t${t.id}`} style={{ display: "flex", gap: 6, fontSize: 10, alignItems: "baseline" }}>
-              <span style={{ color: "#3b82f6", flex: "none", width: 58 }}>任务</span>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, textDecoration: t.done ? "line-through" : "none", color: t.done ? "var(--n-faint)" : "var(--n-text)" }}>
-                {t.title}
+          {selTasks.map((item) => (
+            <div key={`t${item.id}`} style={{ display: "flex", gap: 6, fontSize: 12, alignItems: "baseline" }}>
+              <span style={{ color: "#3b82f6", flex: "none", width: 52 }}>{t("Task", "任务")}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, textDecoration: item.done ? "line-through" : "none", color: item.done ? "var(--n-faint)" : "var(--n-text)" }}>
+                {item.title}
               </span>
-              {t.done && <span style={{ color: "var(--n-faint)", flex: "none" }}>✓</span>}
+              {item.done && <span style={{ color: "var(--n-faint)", flex: "none" }}>✓</span>}
             </div>
           ))}
+        </div>
+        <div style={{ marginTop: 8 }}>
+          {!adding ? (
+            <button className="nbtn" style={{ fontSize: 11, padding: "4px 10px" }} onClick={() => setAdding(true)}>＋ {t(`Add event on ${sel.slice(5)}`, `在 ${sel.slice(5)} 记日程`)}</button>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", padding: 8, borderRadius: 10, background: "var(--n-card2)" }}>
+              <input className="ninput" style={{ flex: 1, minWidth: 140, background: "#FFFFFF" }} placeholder={t(`Event on ${sel.slice(5)}…`, `输入 ${sel.slice(5)} 日程标题…`)} value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
+              <select className="nselect" style={{ width: 94, background: "#FFFFFF" }} value={evKind} onChange={(e) => setEvKind(e.target.value as typeof evKind)}>
+                <option value="meeting">{t("Meeting", "会议")}</option>
+                <option value="deadline">{t("Deadline", "截止")}</option>
+                <option value="trip">{t("Trip", "出行")}</option>
+                <option value="milestone">{t("Milestone", "节点")}</option>
+                <option value="other">{t("Other", "其他")}</option>
+              </select>
+              <input type="time" className="ninput" style={{ width: 94, background: "#FFFFFF" }} value={evStart} onChange={(e) => setEvStart(e.target.value)} title={t("Start time (optional)", "开始时间（可选）")} />
+              <input type="time" className="ninput" style={{ width: 94, background: "#FFFFFF" }} value={evEnd} onChange={(e) => setEvEnd(e.target.value)} title={t("End time (optional)", "结束时间（可选）")} />
+              <button
+                className="nbtn nbtn-accent"
+                disabled={!evTitle.trim() || createEv.isPending}
+                onClick={() => {
+                  const toMin = (hhmm: string) => {
+                    if (!hhmm || !hhmm.includes(":")) return null;
+                    const [h, m] = hhmm.split(":").map(Number);
+                    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+                  };
+                  createEv.mutate({ date: sel, title: evTitle.trim(), kind: evKind, startMin: toMin(evStart), endMin: toMin(evEnd) });
+                }}
+              >
+                {t("Save", "保存")}
+              </button>
+              <button className="nbtn" onClick={() => setAdding(false)}>{t("Cancel", "取消")}</button>
+            </div>
+          )}
         </div>
       </div>
     </>

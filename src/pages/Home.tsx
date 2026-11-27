@@ -1,70 +1,116 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
-import { useStacked } from "@/hooks/useStacked";
-import { trpc } from "@/providers/trpc";
+import { LangToggle } from "@/components/LocaleControls";
+import { useLocale } from "@/hooks/useLocale";
+import { addDays, mondayOf, pad2, weekNo } from "@/lib/dates";
 import { TooltipProvider } from "@/components/dash/Tooltip";
-import { Card } from "@/components/dash/Card";
-import { CARD_ORDER, useLayout, type CardId } from "@/components/dash/layout";
-import { ClockCard } from "@/components/dash/ClockCard";
+import { AiDrawer } from "@/components/dash/AiDrawer";
+import {
+  PipelineHeroCard,
+  ExecutionSparklineCard,
+  InvestorDonutCard,
+  StageActivityBarCard,
+} from "@/components/dash/OverviewCharts";
+import { OverviewTablesCard, type OverviewTab } from "@/components/dash/OverviewTablesCard";
+import { TasksCard } from "@/components/dash/TasksCard";
+import { RisksCard } from "@/components/dash/RisksCard";
 import { CalendarCard } from "@/components/dash/CalendarCard";
 import { ScheduleCard } from "@/components/dash/ScheduleCard";
+import { MilestonesCard } from "@/components/dash/MilestonesCard";
 import { NotesCard } from "@/components/dash/NotesCard";
-import { TasksCard } from "@/components/dash/TasksCard";
-import { BatteryCard } from "@/components/dash/BatteryCard";
-import { TrendCard } from "@/components/dash/TrendCard";
-import { OffworkCard } from "@/components/dash/OffworkCard";
-import { HeatmapCard } from "@/components/dash/HeatmapCard";
-import { AiAssistant } from "@/components/dash/AiAssistant";
-import { RisksCard } from "@/components/dash/RisksCard";
-import { PipelineCard } from "@/components/dash/PipelineCard";
-import { OppPipelineCard } from "@/components/dash/OppPipelineCard";
-import { FollowupsCard } from "@/components/dash/FollowupsCard";
 import { LinksCard } from "@/components/dash/LinksCard";
 import { MobileDock } from "@/components/dash/MobileDock";
 import { InstallPwa } from "@/components/InstallPwa";
-import { addDays, dayFmt, mondayOf, weekNo } from "@/lib/dates";
 
-/** 3×3 点阵 LOGO */
-function DotLogo({ size = 18 }: { size?: number }) {
-  const on = [0, 1, 2, 4, 5, 6, 7, 8];
+type HomeView = "overview" | "tasks";
+
+function DotLogo() {
   return (
-    <svg width={size} height={size} viewBox="0 0 3 3" aria-hidden>
-      {Array.from({ length: 9 }).map((_, i) => (
-        <rect
-          key={i}
-          x={i % 3}
-          y={Math.floor(i / 3)}
-          width={0.72}
-          height={0.72}
-          rx={0.12}
-          fill={on.includes(i) ? (i === 8 ? "var(--n-accent)" : "var(--n-text)") : "var(--n-lv1)"}
-        />
-      ))}
-    </svg>
+    <span
+      style={{
+        width: 28,
+        height: 28,
+        borderRadius: 8,
+        background: "#1F2128",
+        display: "inline-grid",
+        gridTemplateColumns: "repeat(2, 5px)",
+        gap: 3,
+        placeContent: "center",
+        flexShrink: 0,
+      }}
+      aria-hidden="true"
+    >
+      <span style={{ width: 5, height: 5, borderRadius: 1.5, background: "#FFFFFF" }} />
+      <span style={{ width: 5, height: 5, borderRadius: 1.5, background: "#9DA3AE" }} />
+      <span style={{ width: 5, height: 5, borderRadius: 1.5, background: "#9DA3AE" }} />
+      <span style={{ width: 5, height: 5, borderRadius: 1.5, background: "#FFFFFF" }} />
+    </span>
   );
 }
 
-const fmtMD = (s: string) => `${s.slice(5, 7)}.${s.slice(8)}`;
+function PanelCard({
+  title,
+  badge,
+  children,
+}: {
+  title: string;
+  badge?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="ncard wb-panel-pad" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: "var(--n-text)", letterSpacing: "-0.01em" }}>
+          {title}
+        </h3>
+        {badge ? (
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              color: "var(--n-muted)",
+              background: "var(--n-card2)",
+              padding: "2px 8px",
+              borderRadius: 999,
+            }}
+          >
+            {badge}
+          </span>
+        ) : null}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export default function Home() {
   const { user, isLoading, logout } = useAuth({ redirectOnUnauthenticated: true });
-  const [theme, toggleTheme] = useTheme();
-  const stacked = useStacked();
-  const { spanOf, setSpan, resetOne, resetAll, isCustom } = useLayout();
-  const [copied, setCopied] = useState(false);
+  useTheme();
+  const { t } = useLocale();
 
-  const tokenQuery = trpc.report.getToken.useQuery(undefined, {
-    enabled: !!user,
-    staleTime: Infinity,
-  });
+  const [view, setView] = useState<HomeView>("overview");
+  const [tableTab, setTableTab] = useState<OverviewTab>("opps");
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiDraft, setAiDraft] = useState("");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAiOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (isLoading) {
     return (
-      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center" }}>
+      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", background: "var(--n-bg)" }}>
         <div style={{ textAlign: "center" }}>
-          <DotLogo size={30} />
+          <DotLogo />
           <div className="nlabel" style={{ marginTop: 12 }}>
             LOADING<span className="n-blink">●</span>
           </div>
@@ -72,106 +118,203 @@ export default function Home() {
       </div>
     );
   }
-  if (!user) return null; // 重定向到登录页中
+  if (!user) return null;
 
+  const isAdmin = user.role === "admin";
   const mon = mondayOf(new Date());
   const sun = addDays(mon, 6);
-  const weekRange = `${fmtMD(dayFmt(mon))} — ${fmtMD(dayFmt(sun))} · W${weekNo(new Date())}`;
+  const weekLabel = `W${pad2(weekNo(mon))} · ${mon.getMonth() + 1}.${mon.getDate()}–${sun.getMonth() + 1}.${sun.getDate()}`;
 
-  const copyReportLink = async () => {
-    const token = tokenQuery.data;
-    if (!token) return;
-    const url = `${window.location.origin}/r/${token}`;
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      window.prompt("复制老板周报只读链接：", url);
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const openAiWith = (prompt: string) => {
+    setAiDraft(prompt);
+    setAiOpen(true);
   };
 
-  const renderCard = (id: CardId, index: number) => {
-    const span = spanOf(id);
-    const compact = span.h <= 2;
-    const inner: Record<CardId, React.ReactNode> = {
-      clock: <ClockCard compact={compact} />,
-      calendar: <CalendarCard compact={compact} />,
-      schedule: <ScheduleCard compact={compact} />,
-      notes: <NotesCard />,
-      tasks: <TasksCard compact={compact} />,
-      battery: <BatteryCard compact={span.w <= 2} />,
-      trend: <TrendCard />,
-      offwork: <OffworkCard />,
-      heatmap: <HeatmapCard />,
-      risks: <RisksCard compact={compact} />,
-      pipeline: <OppPipelineCard />,
-      suppliers: <PipelineCard relType="supplier" />,
-      followups: <FollowupsCard />,
-      links: <LinksCard compact={compact} />,
-    };
-    return (
-      <Card key={id} id={id} index={index} span={span} stacked={stacked} onSpan={setSpan} onReset={resetOne}>
-        {inner[id]}
-      </Card>
-    );
+  const jumpAlerts = () => {
+    setTableTab("alerts");
+    document.getElementById("overview-tables")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const navBtn = (active: boolean): React.CSSProperties => ({
+    padding: "7px 14px",
+    borderRadius: 999,
+    fontSize: 13,
+    fontWeight: active ? 600 : 500,
+    background: active ? "#1F2128" : "transparent",
+    color: active ? "#FFFFFF" : "var(--n-muted)",
+    border: "none",
+    cursor: "pointer",
+    textDecoration: "none",
+    display: "inline-flex",
+    alignItems: "center",
+    transition: "all 0.15s ease",
+  });
 
   return (
     <TooltipProvider>
-      <div style={{ maxWidth: 1560, margin: "0 auto", padding: "12px 16px 8px" }}>
-        {/* ===== 顶栏 ===== */}
-        <header style={{ display: "flex", alignItems: "center", gap: 12, padding: "2px 2px 12px", flexWrap: "wrap" }}>
-          <span className="nx-logo"><DotLogo /></span>
-          <span className="font-dot nx-brand" style={{ fontSize: 17, letterSpacing: "0.06em" }}>WTC</span>
-          <span className="nlabel">每周任务控制台</span>
-          <span className="nlabel" style={{ color: "var(--n-faint)" }}>{weekRange}</span>
-          <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            {user.role === "admin" && (
-              <Link to="/data" className="nbtn" style={{ textDecoration: "none" }} title="浏览/安全编辑业务表数据">
-                数据
-              </Link>
-            )}
-            <Link to="/crm" className="nbtn" style={{ textDecoration: "none" }} title="打开 CRM 关系管理">
-              CRM
-            </Link>
-            <button className="nbtn nbtn-accent" onClick={copyReportLink} title="复制老板周报只读链接">
-              {copied ? "✓ 已复制" : "⤴ 老板周报链接"}
-            </button>
-            {/* 主题胶囊开关（T 键同效） */}
-            <button className="nbtn" onClick={toggleTheme} title="切换主题（T）" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <i style={{ width: 7, height: 7, borderRadius: "50%", background: theme === "dark" ? "var(--n-text)" : "var(--n-accent)", display: "inline-block" }} />
-              {theme === "dark" ? "DARK" : "LIGHT"}
-            </button>
-            <span className="nlabel" style={{ color: "var(--n-faint)" }}>{user.name ?? "用户"}</span>
-            <button className="nbtn" onClick={logout}>退出</button>
-          </span>
-        </header>
+      <div style={{ minHeight: "100dvh", background: "var(--n-bg)", color: "var(--n-text)" }}>
+        <header
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+            background: "#FFFFFF",
+            borderBottom: "1px solid var(--n-border-soft)",
+          }}
+        >
+          <div className="wb-header-inner">
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <DotLogo />
+              <span style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-0.02em", color: "#1F2128" }}>WorkBoard</span>
+              <span
+                className="wb-desktop-only"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: "var(--n-muted)",
+                  background: "var(--n-card2)",
+                  padding: "4px 10px",
+                  borderRadius: 999,
+                }}
+              >
+                {weekLabel}
+              </span>
+            </div>
 
-        {/* ===== 十二列网格 ===== */}
-        <main className={`dash-grid${stacked ? " stacked" : ""}`}>
-          {CARD_ORDER.map((id, i) => renderCard(id, i))}
+            <nav
+              aria-label={t("Primary Navigation", "主视图切换")}
+              className="wb-desktop-only"
+              style={{
+                alignItems: "center",
+                gap: 4,
+                background: "var(--n-card2)",
+                padding: 4,
+                borderRadius: 999,
+              }}
+            >
+              <button style={navBtn(view === "overview")} onClick={() => setView("overview")}>
+                {t("Overview", "总览")}
+              </button>
+              <button style={navBtn(view === "tasks")} onClick={() => setView("tasks")}>
+                {t("Tasks & Schedule", "任务与日程")}
+              </button>
+              <Link to="/crm" style={navBtn(false)}>
+                CRM
+              </Link>
+              {isAdmin && (
+                <Link to="/data" style={navBtn(false)}>
+                  {t("Data", "数据")}
+                </Link>
+              )}
+            </nav>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <LangToggle />
+              <button
+                className="nbtn wb-desktop-only"
+                onClick={() => setAiOpen(true)}
+                style={{
+                  background: "#EEF0FD",
+                  color: "#4B57E8",
+                  borderColor: "#D8DDFB",
+                  fontWeight: 600,
+                  borderRadius: 999,
+                  padding: "6px 13px",
+                  alignItems: "center",
+                }}
+              >
+                ✦ {t("Ask DB", "问底账")} <span style={{ opacity: 0.7, fontSize: 11, marginLeft: 4 }}>⌘K</span>
+              </button>
+              <span className="wb-desktop-only" style={{ fontSize: 12, color: "var(--n-muted)", padding: "0 4px" }}>
+                {user.name ?? (isAdmin ? t("Admin", "总助") : "CEO")}
+              </span>
+              <button className="nbtn" onClick={logout} style={{ borderRadius: 999 }}>
+                {t("Sign Out", "退出")}
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="wb-main">
+          {view === "overview" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+              <div className="wb-grid-r1">
+                <PipelineHeroCard onJumpAlerts={jumpAlerts} onOpenAi={openAiWith} />
+                <ExecutionSparklineCard onOpenTasks={() => setView("tasks")} />
+              </div>
+
+              <div className="wb-grid-r2">
+                <InvestorDonutCard />
+                <StageActivityBarCard />
+              </div>
+
+              <div id="overview-tables">
+                <OverviewTablesCard
+                  isAdmin={isAdmin}
+                  activeTab={tableTab}
+                  onTabChange={setTableTab}
+                  onOpenAi={openAiWith}
+                />
+              </div>
+
+              <PanelCard title={t("Quick Links", "快捷链接")} badge={t("Shortcuts", "常用工作入口")}>
+                <LinksCard compact={false} />
+              </PanelCard>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+              <div className="wb-grid-t1">
+                <PanelCard title={t("Weekly Tasks", "本周与下周任务")} badge={t("4 Tracks", "四条业务线")}>
+                  <TasksCard compact={false} />
+                </PanelCard>
+                <PanelCard title={t("Risks & Blockers", "红灯风险与阻塞")} badge={t("Needs Action", "需协同处理")}>
+                  <RisksCard compact={false} />
+                </PanelCard>
+              </div>
+
+              <div className="wb-grid-t2">
+                <PanelCard title={t("Calendar", "月历视图")}>
+                  <CalendarCard compact={false} isAdmin={isAdmin} />
+                </PanelCard>
+                <PanelCard title={t("Today & Week Matrix", "今日日程与周矩阵")}>
+                  <ScheduleCard compact={false} />
+                </PanelCard>
+              </div>
+
+              <div className="wb-grid-t1">
+                <MilestonesCard />
+                <PanelCard title={t("Quick Notes", "随手便签")}>
+                  <NotesCard />
+                </PanelCard>
+              </div>
+            </div>
+          )}
         </main>
 
-        {/* ===== AI 指令助手（悬浮） ===== */}
-        <AiAssistant />
+        <style>{`
+          .wb-grid-r1 { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; }
+          .wb-grid-r2 { display: grid; grid-template-columns: 1fr 1.6fr; gap: 20px; }
+          .wb-grid-t1 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 20px; }
+          .wb-grid-t2 { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
+          @media (max-width: 1020px) {
+            .wb-grid-r1, .wb-grid-r2, .wb-grid-t1, .wb-grid-t2 { grid-template-columns: 1fr; }
+          }
+        `}</style>
 
-        {/* ===== 页脚 ===== */}
-        <footer style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 2px 10px", flexWrap: "wrap" }}>
-          <button className="nbtn" onClick={resetAll} disabled={!isCustom} title="恢复全部卡片默认布局">
-            ⟲ RESET LAYOUT
-          </button>
-          <span className="nlabel" style={{ color: "var(--n-faint)" }}>
-            <span className="n-blink" style={{ color: "var(--n-accent)" }}>●</span> 数据云端同步 · 布局与主题保存在本机
-          </span>
-          <span className="nlabel" style={{ marginLeft: "auto", color: "var(--n-faint)" }}>
-            T = 切换主题 · 拖把手缩放卡片 · 双击把手复原
-          </span>
-        </footer>
-
-        {/* 手机端：底部 Dock 占位 + Dock + 安装引导 */}
+        <AiDrawer
+          open={aiOpen}
+          onClose={() => {
+            setAiOpen(false);
+            setAiDraft("");
+          }}
+          isAdmin={isAdmin}
+          draftPrompt={aiDraft}
+          onDraftChange={setAiDraft}
+        />
         <div className="nx-dock-gap" aria-hidden />
-        <MobileDock />
+        <MobileDock
+          activeHomeView={view}
+          onSelectHomeView={setView}
+          onOpenAi={() => setAiOpen(true)}
+        />
         <InstallPwa />
       </div>
     </TooltipProvider>

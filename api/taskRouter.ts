@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, asc, count, eq, gte, isNotNull } from "drizzle-orm";
-import { createRouter, authedQuery } from "./middleware";
+import { adminWrite, authedQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
 import { tasks, TRACKS } from "@db/schema";
 import { DAY_RE, dayFmt } from "./helpers";
@@ -100,7 +100,22 @@ export const taskRouter = createRouter({
         .where(eq(tasks.id, input.id));
     }),
 
-  remove: authedQuery
+  reschedule: authedQuery
+    .input(
+      z.object({
+        id: z.number(),
+        weekOf: z.string().regex(DAY_RE),
+        dueDate: z.string().regex(DAY_RE).nullish(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      await getDb()
+        .update(tasks)
+        .set({ weekOf: input.weekOf, dueDate: input.dueDate ?? null })
+        .where(eq(tasks.id, input.id));
+    }),
+
+  remove: adminWrite
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       await getDb().delete(tasks).where(eq(tasks.id, input.id));

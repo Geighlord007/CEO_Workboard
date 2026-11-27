@@ -7,11 +7,11 @@
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { getDb } from "./queries/connection";
-import { tasks, risks, notes, events, milestones, activity, accounts, contacts, opportunities, suppliers, samples, rfqs, suppliersQualityEvents } from "@db/schema";
+import { tasks, risks, notes, events, milestones, activity, accounts, contacts, opportunities, suppliers, samples, rfqs, suppliersQualityEvents, investors } from "@db/schema";
 import { stepSchema } from "@contracts/commands";
 import type { Step } from "@contracts/commands";
 import { dayFmt } from "./helpers";
-import { insertCrmActivity } from "./crm-helpers";
+import { insertCrmActivity, recordUnifiedFollowup } from "./crm-helpers";
 
 export const executeStepsInput = z.object({
   steps: z.array(stepSchema).min(1).max(60),
@@ -267,6 +267,53 @@ async function applyStep(tx: Tx, s: Step, at: number): Promise<void> {
         impact: s.supplierEvent.impact,
       });
       break;
+
+    case "followup.log":
+      await recordUnifiedFollowup(tx, {
+        entityType: s.followup.entityType,
+        entityId: s.followup.entityId,
+        title: s.followup.title,
+        followDate: s.followup.followDate,
+        note: s.followup.note,
+        nextActionAt: s.followup.nextActionAt,
+        createTask: s.followup.createTask,
+      });
+      break;
+
+    case "investor.stage": {
+      const set: Partial<typeof investors.$inferInsert> = { stage: s.stage };
+      if (s.progressNote !== null) set.progressNote = s.progressNote;
+      if (s.nextAction !== null) set.nextAction = s.nextAction;
+      await ensureAffected(
+        tx.update(investors).set(set).where(eq(investors.id, s.id)),
+        at,
+        "投资人已不存在",
+      );
+      break;
+    }
+
+    case "supplier.stage": {
+      const set: Partial<typeof suppliers.$inferInsert> = { stage: s.stage };
+      if (s.ndaSigned !== null) set.ndaSigned = s.ndaSigned;
+      if (s.memo !== null) set.memo = s.memo;
+      await ensureAffected(
+        tx.update(suppliers).set(set).where(eq(suppliers.id, s.id)),
+        at,
+        "供应商已不存在",
+      );
+      break;
+    }
+
+    case "contact.outreach": {
+      const set: Partial<typeof contacts.$inferInsert> = { outreachStage: s.outreachStage };
+      if (s.memo !== null) set.memo = s.memo;
+      await ensureAffected(
+        tx.update(contacts).set(set).where(eq(contacts.id, s.id)),
+        at,
+        "人脉已不存在",
+      );
+      break;
+    }
   }
 }
 

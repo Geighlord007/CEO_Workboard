@@ -3,6 +3,8 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
+import { LangToggle } from "@/components/LocaleControls";
+import { useLocale } from "@/hooks/useLocale";
 import { DataTable, type Column } from "@/components/table/DataTable";
 
 type Col = {
@@ -46,7 +48,8 @@ const INTERNAL_FIELDS = new Set([
 /** 数据浏览（仅管理员）：表清单 + 通用表格（搜索/筛选/排序/导出/行内编辑白名单字段） */
 export default function DataPage() {
   const { user, isLoading, logout } = useAuth({ redirectOnUnauthenticated: true });
-  const [theme, toggleTheme] = useTheme();
+  useTheme();
+  const { t } = useLocale();
   const utils = trpc.useUtils();
 
   const tables = trpc.data.listTables.useQuery();
@@ -71,6 +74,7 @@ export default function DataPage() {
         return {
           key: c.field,
           zh: FIELD_LABELS[c.field] ?? c.field,
+          en: c.field,
           type: isBool ? "boolean" : isEnum ? "enum" : isNum ? "number" : "text",
           align: isNum ? "right" : "left",
           width: 140,
@@ -96,9 +100,9 @@ export default function DataPage() {
     return (
       <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center" }}>
         <div style={{ textAlign: "center" }}>
-          <div className="font-dot nx-brand" style={{ fontSize: 22 }}>WTC</div>
-          <div className="nlabel" style={{ marginTop: 10 }}>数据页仅总助(admin)可用</div>
-          <Link to="/" className="nbtn" style={{ marginTop: 14, textDecoration: "none" }}>← 返回看板</Link>
+          <div className="font-dot nx-brand" style={{ fontSize: 22 }}>WorkBoard</div>
+          <div className="nlabel" style={{ marginTop: 10 }}>{t("Data page requires admin access", "数据页仅总助(admin)可用")}</div>
+          <Link to="/" className="nbtn" style={{ marginTop: 14, textDecoration: "none" }}>{t("← Board", "← 返回看板")}</Link>
         </div>
       </div>
     );
@@ -122,16 +126,19 @@ export default function DataPage() {
     <div style={{ minHeight: "100dvh" }}>
       <div style={{ maxWidth: 1560, margin: "0 auto", padding: "12px 16px 40px" }}>
         {/* 顶栏 */}
-        <header style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", paddingBottom: 10 }}>
-          <span className="font-dot nx-brand" style={{ fontSize: 16 }}>WTC·数据</span>
-          <Link to="/" className="nbtn" style={{ textDecoration: "none" }}>← 返回看板</Link>
-          <span className="nlabel" style={{ color: "var(--n-faint)" }}>
-            共 {colsQ.data?.total ?? "…"} 行 · 可搜索/筛选/排序/导出 · 仅白名单字段可编辑
+        <header className="wb-header-inner" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", paddingBottom: 10 }}>
+          <span className="font-dot nx-brand" style={{ fontSize: 16 }}>{t("WorkBoard · Data", "WorkBoard · 数据")}</span>
+          <Link to="/" className="nbtn" style={{ textDecoration: "none" }}>{t("← Board", "← 返回看板")}</Link>
+          <span className="nlabel wb-desktop-only" style={{ color: "var(--n-faint)" }}>
+            {t(
+              `${colsQ.data?.total ?? "…"} rows · Search / Filter / Sort / Export · Whitelisted fields editable`,
+              `共 ${colsQ.data?.total ?? "…"} 行 · 可搜索/筛选/排序/导出 · 仅白名单字段可编辑`,
+            )}
           </span>
           <span style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-            <button className="nbtn" onClick={toggleTheme}>{theme === "dark" ? "DARK" : "LIGHT"}</button>
-            <span className="nlabel" style={{ color: "var(--n-faint)" }}>{user.name}</span>
-            <button className="nbtn" onClick={logout}>退出</button>
+            <LangToggle />
+            <span className="nlabel wb-desktop-only" style={{ color: "var(--n-faint)" }}>{user.name}</span>
+            <button className="nbtn" onClick={logout}>{t("Sign Out", "退出")}</button>
           </span>
         </header>
 
@@ -139,32 +146,35 @@ export default function DataPage() {
         <div
           style={{
             marginBottom: 10,
-            padding: "6px 10px",
-            border: "1px dashed var(--n-border)",
+            padding: "8px 12px",
+            background: "var(--n-lv1)",
             borderRadius: 8,
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--n-dim)",
           }}
         >
-          数据页 = 数据库原始视图：与 CRM 同一批表、实时双向同步；在这里改的字段，CRM 各表同样生效（反之亦然）。
+          {t(
+            "Raw DB view: live two-way sync with CRM tables. Edits here immediately update CRM and vice versa.",
+            "数据页 = 数据库原始视图：与 CRM 同一批表、实时双向同步；在这里改的字段，CRM 各表同样生效（反之亦然）。",
+          )}
         </div>
 
         {/* 表清单 */}
-        <nav style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-          {(tables.data ?? []).map((t) => (
+        <nav className="wb-pill-scroll" style={{ marginBottom: 12 }}>
+          {(tables.data ?? []).map((tbl) => (
             <button
-              key={t.name}
+              key={tbl.name}
               className="nbtn"
-              onClick={() => setTable(t.name)}
-              style={table === t.name ? { color: "var(--n-text)", borderColor: "#818cf8", boxShadow: "0 0 12px -6px rgba(129,140,248,.9)" } : undefined}
+              onClick={() => setTable(tbl.name)}
+              style={table === tbl.name ? { background: "#1F2128", color: "#FFFFFF", borderColor: "#1F2128" } : undefined}
             >
-              {t.label}
+              {tbl.label}
             </button>
           ))}
         </nav>
 
         {!colsQ.data ? (
-          <div className="nlabel" style={{ padding: 24 }}>加载中<span className="n-blink">●</span></div>
+          <div className="nlabel" style={{ padding: 24 }}>{t("Loading", "加载中")}<span className="n-blink">●</span></div>
         ) : (
           <DataTable<Row>
             columns={dtColumns}
@@ -173,8 +183,8 @@ export default function DataPage() {
             rowKey={(r) => Number(r.id)}
             storageKey={`raw-${table}`}
             exportName={table}
-            emptyTitle="该表暂无数据"
-            emptyHint="换一张表，或先导入数据"
+            emptyTitle={t("No records in this table", "该表暂无数据")}
+            emptyHint={t("Switch tables or import data first", "换一张表，或先导入数据")}
             onCellEdit={isAdmin ? saveCell : undefined}
             onRefresh={() => colsQ.refetch()}
             initialSort={{ key: "id", dir: "desc" }}
@@ -184,11 +194,14 @@ export default function DataPage() {
 
         {updateRow.isError && (
           <div className="nlabel nlabel-accent" style={{ marginTop: 8 }}>
-            保存失败：{updateRow.error.message}
+            {t("Save failed:", "保存失败：")}{updateRow.error.message}
           </div>
         )}
         <div className="nlabel" style={{ marginTop: 8, color: "var(--n-faint)" }}>
-          提示：带铅笔图标的单元格可直接改（仅白名单字段）；空值保存为 null；导出为 CSV（Excel 可直接打开）。
+          {t(
+            "Tip: Cells with a pencil icon can be edited inline (whitelisted fields); empty saves as null; exports to CSV.",
+            "提示：带铅笔图标的单元格可直接改（仅白名单字段）；空值保存为 null；导出为 CSV（Excel 可直接打开）。",
+          )}
         </div>
       </div>
     </div>

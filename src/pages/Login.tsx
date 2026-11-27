@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { InstallPwa } from "@/components/InstallPwa";
 import { useAuth } from "@/hooks/useAuth";
+import { LangToggle } from "@/components/LocaleControls";
+import { useLocale } from "@/hooks/useLocale";
 
 declare global {
   interface Window {
@@ -40,6 +42,7 @@ function DotLogo({ size = 26 }: { size?: number }) {
  * 登录页（霓虹版）：邮箱 + 密码主推；Google 可选（配置了才显示）
  */
 export default function Login() {
+  const { t } = useLocale();
   const btnRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   /** 已登录（含 DEV 免登录自动种会话）就直接回看板：
@@ -123,7 +126,7 @@ export default function Login() {
     e.preventDefault();
     setError("");
     if (!email || !password) {
-      setError("请输入邮箱和密码");
+      setError(t("Please enter email and password", "请输入邮箱和密码"));
       return;
     }
     setSubmitting(true);
@@ -202,25 +205,27 @@ export default function Login() {
             opacity: 0.9,
           }}
         />
+        <div style={{ position: "absolute", top: 14, right: 14 }}>
+          <LangToggle />
+        </div>
         <div style={{ textAlign: "center" }}>
           <span className="nx-logo">
             <DotLogo size={30} />
           </span>
-          <div className="font-dot nx-brand" style={{ fontSize: 28, marginTop: 10 }}>
-            WTC
+          <div className="font-dot nx-brand" style={{ fontSize: 26, marginTop: 10 }}>
+            WorkBoard
           </div>
           <div className="nlabel" style={{ marginTop: 8, marginBottom: 22 }}>
-            每周任务控制台
+            {t("Executive Workspace & CRM", "业务看板与底账工作台")}
           </div>
         </div>
 
-        {/* 邮箱 + 密码登录 */}
         <form onSubmit={submitPassword} style={{ display: "grid", gap: 11 }}>
           <input
             type="email"
             autoComplete="email"
             autoFocus
-            placeholder="邮箱（需在白名单内）"
+            placeholder={t("Work email", "邮箱（需在白名单内）")}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             style={inputStyle}
@@ -228,7 +233,7 @@ export default function Login() {
           <input
             type="password"
             autoComplete="current-password"
-            placeholder="密码"
+            placeholder={t("Password", "密码")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             style={inputStyle}
@@ -244,13 +249,12 @@ export default function Login() {
               borderRadius: 11,
               fontSize: 14,
               fontWeight: 700,
-              letterSpacing: "0.2em",
               cursor: submitting ? "not-allowed" : "pointer",
               opacity: submitting ? 0.7 : 1,
               marginTop: 2,
             }}
           >
-            {submitting ? "登录中…" : "登 录"}
+            {submitting ? t("Signing in…", "登录中…") : t("Sign In", "登 录")}
           </button>
         </form>
 
@@ -281,7 +285,7 @@ export default function Login() {
               }}
             >
               <span style={{ flex: 1, height: 1, background: "var(--n-border)" }} />
-              或使用 Google
+              {t("or continue with Google", "或使用 Google")}
               <span style={{ flex: 1, height: 1, background: "var(--n-border)" }} />
             </div>
             <div style={{ display: "grid", placeItems: "center", minHeight: 44 }}>

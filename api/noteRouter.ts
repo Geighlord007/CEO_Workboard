@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asc, eq } from "drizzle-orm";
-import { createRouter, authedQuery } from "./middleware";
+import { adminWrite, authedQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
 import { notes, links } from "@db/schema";
 
@@ -16,7 +16,7 @@ export const noteRouter = createRouter({
       await getDb().insert(notes).values({ content: input.content });
     }),
 
-  remove: authedQuery
+  remove: adminWrite
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       await getDb().delete(notes).where(eq(notes.id, input.id));
@@ -40,7 +40,7 @@ export const linkRouter = createRouter({
       await getDb().insert(links).values(input);
     }),
 
-  remove: authedQuery
+  remove: adminWrite
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       await getDb().delete(links).where(eq(links.id, input.id));

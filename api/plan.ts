@@ -15,6 +15,10 @@ import {
   CMD_ACTIVITY_KINDS,
   CMD_SAMPLE_STATUS,
   CMD_SUPPLIER_EVENT_KINDS,
+  CMD_FOLLOWUP_ENTITY_TYPES,
+  CMD_INVESTOR_STAGES,
+  CMD_SUPPLIER_STAGES,
+  CMD_OUTREACH_STAGES,
 } from "@contracts/commands";
 
 const stepsArraySchema = z.array(stepSchema);
@@ -58,7 +62,11 @@ export interface PlanCtx {
   accounts: { id: number; name: string }[];
   opportunities: { id: number; title: string; accountId: number; stage: string }[];
   /** 供应商快照 */
-  suppliers: { id: number; name: string }[];
+  suppliers: { id: number; name: string; stage?: string }[];
+  /** 投资人快照（按需加载） */
+  investors?: { id: number; name: string; stage: string }[];
+  /** 人脉快照（按需加载） */
+  contacts?: { id: number; name: string; outreachStage: string | null }[];
 }
 
 const TRACK_CN: Record<TaskRow["track"], string> = {
@@ -115,6 +123,23 @@ const SUPPLIER_EVENT_KIND_CN: Record<(typeof CMD_SUPPLIER_EVENT_KINDS)[number], 
   quality: "质量",
   service: "服务",
 };
+const FOLLOWUP_ENTITY_CN: Record<(typeof CMD_FOLLOWUP_ENTITY_TYPES)[number], string> = {
+  account: "客户",
+  supplier: "供应商",
+  investor: "投资人",
+  contact: "人脉",
+};
+const INVESTOR_STAGE_CN: Record<(typeof CMD_INVESTOR_STAGES)[number], string> = {
+  to_contact: "待触达", contacted: "初步接触", deck: "材料已发", pitched: "路演",
+  dd: "尽调", ts: "条款谈判", closing: "交割中", funded: "投资完成", declined: "婉拒", withdrawn: "放弃",
+};
+const SUPPLIER_STAGE_CN: Record<(typeof CMD_SUPPLIER_STAGES)[number], string> = {
+  prospecting: "潜在·未接触", contacting: "交流", quoting: "询价", nda: "保密协议",
+  contract: "合同", executing: "执行中", completed: "合同结束", terminated: "终止·弃用",
+};
+const OUTREACH_STAGE_CN: Record<(typeof CMD_OUTREACH_STAGES)[number], string> = {
+  toContact: "待触达", invited: "已邀约", meeting: "已约会议", engaging: "推进交流", signed: "已签约", closed: "结束",
+};
 const OPEN_OPP_STAGES = CMD_OPP_STAGES.filter((s) => s !== "won" && s !== "lost");
 const LEVEL_CN: Record<RiskRow["level"], string> = {
   high: "高",
@@ -155,6 +180,8 @@ export function planFromIntents(rawLlmText: string, ctx: PlanCtx): PlanReply {
   const accountById = new Map(ctx.accounts.map((a) => [a.id, a]));
   const oppById = new Map(ctx.opportunities.map((o) => [o.id, o]));
   const supplierById = new Map(ctx.suppliers.map((s) => [s.id, s]));
+  const investorById = new Map((ctx.investors ?? []).map((i) => [i.id, i]));
+  const contactById = new Map((ctx.contacts ?? []).map((c) => [c.id, c]));
   const weekSet = new Set(ctx.allowedWeeks);
   const weekTag = (w: string) =>
     ctx.allowedWeeks.indexOf(w) === -1
@@ -562,6 +589,80 @@ export function planFromIntents(rawLlmText: string, ctx: PlanCtx): PlanReply {
             summary: it.summary,
             impact: it.impact ?? null,
           },
+        });
+        break;
+      }
+      case "followup.log": {
+        const name =
+          it.entityType === "account"
+            ? accountById.get(it.entityId)?.name
+            : it.entityType === "supplier"
+              ? supplierById.get(it.entityId)?.name
+              : it.entityType === "investor"
+                ? investorById.get(it.entityId)?.name
+                : contactById.get(it.entityId)?.name;
+        if (!name) return badTarget(FOLLOWUP_ENTITY_CN[it.entityType], it.entityId);
+        if (!once(`followup.log:${it.entityType}:${it.entityId}:${it.title}`)) break;
+        const followDate = it.followDate ?? ctx.today;
+        push({
+          kind: "followup.log",
+          label: `记跟进(${FOLLOWUP_ENTITY_CN[it.entityType]})：${name} · ${short(it.title, 22)}${it.createTask ? " +建待办" : ""}`,
+          followup: {
+            entityType: it.entityType,
+            entityId: it.entityId,
+            title: it.title,
+            followDate,
+            note: it.note ?? null,
+            nextActionAt: it.nextActionAt ?? null,
+            createTask: it.createTask ?? false,
+          },
+        });
+        break;
+      }
+      case "investor.stage": {
+        const inv = investorById.get(it.id);
+        if (!inv) return badTarget("投资人", it.id);
+        if (!once(`investor.stage:${it.id}`)) break;
+        push({
+          kind: "investor.stage",
+          label: `投资人移阶段：「${inv.name}」→ ${INVESTOR_STAGE_CN[it.stage]}`,
+          id: inv.id,
+          name: inv.name,
+          stage: it.stage,
+          progressNote: it.progressNote ?? null,
+          nextAction: it.nextAction ?? null,
+          before: { stage: inv.stage },
+        });
+        break;
+      }
+      case "supplier.stage": {
+        const sup = supplierById.get(it.id);
+        if (!sup) return badTarget("供应商", it.id);
+        if (!once(`supplier.stage:${it.id}`)) break;
+        push({
+          kind: "supplier.stage",
+          label: `供应商移阶段：「${sup.name}」→ ${SUPPLIER_STAGE_CN[it.stage]}`,
+          id: sup.id,
+          name: sup.name,
+          stage: it.stage,
+          ndaSigned: it.ndaSigned ?? null,
+          memo: it.memo ?? null,
+          before: { stage: sup.stage ?? "contacting" },
+        });
+        break;
+      }
+      case "contact.outreach": {
+        const con = contactById.get(it.id);
+        if (!con) return badTarget("人脉", it.id);
+        if (!once(`contact.outreach:${it.id}`)) break;
+        push({
+          kind: "contact.outreach",
+          label: `人脉外联：「${con.name}」→ ${OUTREACH_STAGE_CN[it.outreachStage]}`,
+          id: con.id,
+          name: con.name,
+          outreachStage: it.outreachStage,
+          memo: it.memo ?? null,
+          before: { outreachStage: con.outreachStage },
         });
         break;
       }

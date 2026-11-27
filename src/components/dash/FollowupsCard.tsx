@@ -1,9 +1,5 @@
 import { trpc } from "@/providers/trpc";
-import {
-  FOLLOWUP_ENTITY_META, useFollowupNames, type FollowupEntityType,
-} from "@/components/modules/FollowupsPage";
-
-const ALL_TYPES: FollowupEntityType[] = ["account", "supplier", "investor", "contact"];
+import { FOLLOWUP_ENTITY_META, type FollowupEntityType } from "@/components/modules/FollowupsPage";
 
 const TYPE_SHORT: Record<FollowupEntityType, string> = {
   account: "客",
@@ -12,11 +8,10 @@ const TYPE_SHORT: Record<FollowupEntityType, string> = {
   contact: "脉",
 };
 
-/** 看板「最近跟进」卡：跨客户/供应商/投资人/人脉，按日期倒序取最近 12 条 */
+/** 看板「最近跟进」卡：服务端仅返回最近 12 条并已批量解析名称 */
 export function FollowupsCard() {
-  const { data } = trpc.crm.followup.list.useQuery();
-  const names = useFollowupNames(ALL_TYPES);
-  const rows = (data ?? []).slice(0, 12);
+  const { data } = trpc.crm.followup.recent.useQuery({ limit: 12 });
+  const rows = data ?? [];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -36,13 +31,13 @@ export function FollowupsCard() {
             <span className="font-dot" style={{ flex: "none", color: "var(--n-dim)" }}>{f.followDate}</span>
             <span
               className="nlabel"
-              style={{ flex: "none", color: "var(--n-accent)" }}
+              style={{ flex: "none", color: "#818cf8" }}
               title={FOLLOWUP_ENTITY_META[f.entityType as FollowupEntityType]?.zh}
             >
               {TYPE_SHORT[f.entityType as FollowupEntityType] ?? "?"}
             </span>
             <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--n-text)" }}>
-              {names.get(`${f.entityType}:${f.entityId}`) ?? `#${f.entityId}`}
+              {f.entityName}
               <span style={{ color: "var(--n-dim)" }}> · {f.title}</span>
             </span>
           </div>
