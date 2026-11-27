@@ -15,6 +15,8 @@ const app = new Hono<{ Bindings: HttpBindings }>();
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 
+app.get("/api/health", (c) => c.json({ ok: true }));
+
 // Google 登录：前端 GIS 按钮回调拿到 credential 后 POST 到这里
 app.post("/api/auth/google", async (c) => {
   let credential = "";
@@ -105,8 +107,8 @@ if (env.isProduction && !viteDevMode()) {
   const { serveStaticFiles } = await import("./lib/vite");
   serveStaticFiles(app);
 
-  const port = parseInt(process.env.PORT || "3000");
-  serve({ fetch: app.fetch, port }, () => {
-    console.log(`Server running on http://localhost:${port}/`);
+  const port = parseInt(process.env.PORT || "3000", 10);
+  serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
+    console.log(`Server running on http://0.0.0.0:${port}/`);
   });
 }
