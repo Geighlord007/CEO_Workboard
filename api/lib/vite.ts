@@ -12,12 +12,14 @@ export function serveStaticFiles(app: App) {
   app.use("*", serveStatic({ root: "./dist/public" }));
 
   app.notFound((c) => {
-    const accept = c.req.header("accept") ?? "";
-    if (!accept.includes("text/html")) {
+    const p = c.req.path;
+    if (c.req.method !== "GET" || p.startsWith("/api/") || /\.[a-z0-9]{1,8}$/i.test(p)) {
+      c.header("Cache-Control", "private, no-store");
       return c.json({ error: "Not Found" }, 404);
     }
     const indexPath = path.resolve(distPath, "index.html");
     const content = fs.readFileSync(indexPath, "utf-8");
+    c.header("Cache-Control", "private, no-cache");
     return c.html(content);
   });
 }
