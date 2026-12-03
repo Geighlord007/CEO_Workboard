@@ -34,13 +34,16 @@ export function verifySlackSignature(
 }
 
 async function slackPost(method: string, body: Record<string, unknown>) {
+  const payload = method === "chat.postMessage"
+    ? { unfurl_links: false, unfurl_media: false, ...body }
+    : body;
   const res = await fetch(`https://slack.com/api/${method}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.slack.botToken}`,
       "Content-Type": "application/json; charset=utf-8",
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   const data = (await res.json()) as { ok?: boolean; error?: string; channel?: { id?: string } };
   if (!res.ok || !data.ok) throw new Error(`Slack ${method} failed: ${data.error ?? res.status}`);
