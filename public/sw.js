@@ -66,17 +66,20 @@ async function cacheFirst(req) {
 }
 
 async function networkFirstNav(req) {
+  const isManual = /^\/manual(?:\/|\.html)?$/.test(new URL(req.url).pathname);
   try {
     const res = await fetch(req);
     if (res && res.ok) {
       const copy = res.clone();
       const cache = await caches.open(NAVCACHE);
       cache.put(req, copy);
-      cache.put("/index.html", copy);
+      if (!isManual) {
+        cache.put("/index.html", res.clone());
+      }
     }
     return res;
   } catch (err) {
-    const cached = (await caches.match(req)) || (await caches.match("/index.html"));
+    const cached = (await caches.match(req)) || (!isManual && (await caches.match("/index.html")));
     if (cached) return cached;
     return new Response("离线且无缓存", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }

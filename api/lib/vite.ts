@@ -9,7 +9,12 @@ type App = Hono<{ Bindings: HttpBindings }>;
 export function serveStaticFiles(app: App) {
   const distPath = path.resolve(import.meta.dirname, "../dist/public");
 
-  app.use("*", serveStatic({ root: "./dist/public" }));
+  app.use("*", serveStatic({
+    root: "./dist/public",
+    rewriteRequestPath: (pathname) => pathname === "/manual" || pathname === "/manual/"
+      ? "/manual.html"
+      : pathname,
+  }));
 
   app.notFound((c) => {
     const p = c.req.path;

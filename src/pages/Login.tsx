@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { BookOpen } from "lucide-react";
 import { InstallPwa } from "@/components/InstallPwa";
 import { useAuth } from "@/hooks/useAuth";
 import { LangToggle } from "@/components/LocaleControls";
@@ -299,6 +300,13 @@ export default function Login() {
             登录配置加载失败，请稍后重试
           </div>
         )}
+
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 20 }}>
+          <a href="/manual" className="nbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <BookOpen size={15} aria-hidden="true" />
+            {t("User Guide", "使用手册")}
+          </a>
+        </div>
 
         <div
           className="nlabel"
