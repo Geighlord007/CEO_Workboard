@@ -6,12 +6,24 @@
  * 这里的 schema 就是安全白名单：LLM 的输出、执行层的入参都只能长这样。
  */
 import { z } from "zod";
+import { COMPLIANCE_STAGES, COMPLIANCE_MATERIAL_STATUSES } from "./crm";
+
+const COMPLIANCE_STAGE_INPUT = [
+  ...COMPLIANCE_STAGES,
+  "evaluating",
+  "active",
+  "waiting",
+] as const;
 
 export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const dayStr = z.string().regex(DAY_RE);
 
-/** 与 db 常量对齐的可选项 */
-export const CMD_TRACKS = ["bd", "research", "supplier", "ceo"] as const;
+/** 与 db 常量对齐的可选项（6 大工作流 + 兼容旧 4 轨） */
+export const CMD_TRACKS = [
+  "market_research", "process_dev", "product_dev", "regulatory", "commercial", "logistics",
+  "strain_dev", "bd", "research", "supplier", "ceo",
+] as const;
+export const CMD_MOLECULES = ["bLF", "hOPN", "BLG"] as const;
 export const CMD_RISK_LEVELS = ["high", "mid", "low"] as const;
 export const CMD_EVENT_KINDS = ["meeting", "milestone", "deadline", "trip", "other"] as const;
 
@@ -20,7 +32,7 @@ export const CMD_ACCOUNT_KINDS = ["company", "institute", "lab", "government", "
 export const CMD_CONTACT_ROLES = ["scientist", "procurement", "qa", "finance", "exec", "decisionMaker", "techContact"] as const;
 export const CMD_ACTIVITY_KINDS = ["call", "wechat", "email", "meeting", "visit", "sample", "other"] as const;
 export const CMD_OPP_STAGES = ["identify", "tech_discussion", "proposal_quote", "sample_poc", "contract", "delivery", "won", "lost"] as const;
-export const CMD_SAMPLE_STATUS = ["requested", "sent", "testing", "passed", "failed", "retest"] as const;
+export const CMD_SAMPLE_STATUS = ["requested", "sent", "in_transit", "delivered", "testing", "passed", "failed", "retest"] as const;
 export const CMD_RFQ_STATUS = ["asking", "comparing", "chosen", "dropped"] as const;
 export const CMD_SUPPLIER_EVENT_KINDS = ["delay", "quality", "service"] as const;
 export const CMD_FOLLOWUP_ENTITY_TYPES = ["account", "supplier", "investor", "contact"] as const;
@@ -56,6 +68,8 @@ export const intentsSchema = z.object({
             .object({
               title: z.string().trim().min(1).max(500).optional(),
               track: z.enum(CMD_TRACKS).optional(),
+              molecule: z.enum(CMD_MOLECULES).nullable().optional(),
+              subTrack: z.string().max(48).nullable().optional(),
               priority: z.number().int().min(0).max(2).optional(),
               dueDate: dayStr.nullable().optional(),
             })
@@ -65,6 +79,8 @@ export const intentsSchema = z.object({
           kind: z.literal("task.create"),
           title: z.string().trim().min(1).max(500),
           track: z.enum(CMD_TRACKS).optional(),
+          molecule: z.enum(CMD_MOLECULES).nullish(),
+          subTrack: z.string().max(48).nullish(),
           priority: z.number().int().min(0).max(2).optional(),
           dueDate: dayStr.nullish(),
           /** 必须填上下文里给出的 weekOf 之一 */
@@ -195,6 +211,62 @@ export const intentsSchema = z.object({
           outreachStage: z.enum(CMD_OUTREACH_STAGES),
           memo: z.string().max(2000).nullish(),
         }),
+        z.object({
+          kind: z.literal("payment.create"),
+          subjectType: z.enum(["supplier", "opportunity", "account"]),
+          subjectId: id,
+          title: z.string().trim().min(1).max(200),
+          amount: z.number().min(0).nullish(),
+          currency: z.enum(["CNY", "USD", "EUR"]).optional(),
+          dueDate: dayStr.nullish(),
+          invoiceStatus: z.enum(["none", "received", "issued"]).optional(),
+          paidStatus: z.enum(["pending", "sent", "settled"]).optional(),
+          note: z.string().max(500).nullish(),
+        }),
+        z.object({
+          kind: z.literal("payment.update"),
+          id,
+          invoiceStatus: z.enum(["none", "received", "issued"]).optional(),
+          paidStatus: z.enum(["pending", "sent", "settled"]).optional(),
+          dueDate: dayStr.nullish(),
+          note: z.string().max(500).nullish(),
+        }),
+        z.object({
+          kind: z.literal("compliance.create"),
+          category: z.enum(["regulatory", "strain_ip", "governance"]).optional(),
+          title: z.string().trim().min(1).max(255),
+          counterparty: z.string().max(255).nullish(),
+          stage: z.enum(COMPLIANCE_STAGE_INPUT).optional(),
+          dueDate: dayStr.nullish(),
+          owner: z.string().max(120).nullish(),
+          scopeRights: z.string().max(2000).nullish(),
+        }),
+        z.object({
+          kind: z.literal("compliance.material.add"),
+          complianceId: id,
+          title: z.string().trim().min(1).max(255),
+          owner: z.string().max(120).nullish(),
+          status: z.enum(COMPLIANCE_MATERIAL_STATUSES).optional(),
+          dueDate: dayStr.nullish(),
+          docUrl: z.string().max(1000).nullish(),
+        }),
+        z.object({
+          kind: z.literal("compliance.material.status"),
+          id,
+          status: z.enum(COMPLIANCE_MATERIAL_STATUSES),
+          dueDate: dayStr.nullish(),
+          note: z.string().max(500).nullish(),
+        }),
+        z.object({
+          kind: z.literal("doc.create"),
+          subjectType: z.enum(["account", "opportunity", "supplier", "compliance"]),
+          subjectId: id,
+          title: z.string().trim().min(1).max(255),
+          docKind: z.enum(["nda", "contract", "quote", "proposal", "coa", "report", "qualification", "caseStudy", "other"]).optional(),
+          signStatus: z.enum(["draft", "waiting_us", "waiting_them", "signed", "expired"]).optional(),
+          expiresAt: dayStr.nullish(),
+          url: z.string().max(1000).nullish(),
+        }),
       ]),
     )
     .max(60)
@@ -226,6 +298,8 @@ export const stepSchema = z.discriminatedUnion("kind", [
     patch: z.object({
       title: z.string().max(500).optional(),
       track: z.enum(CMD_TRACKS).optional(),
+      molecule: z.enum(CMD_MOLECULES).nullable().optional(),
+      subTrack: z.string().max(48).nullable().optional(),
       priority: z.number().int().min(0).max(2).optional(),
       dueDate: dayStr.nullable().optional(),
     }),
@@ -243,6 +317,8 @@ export const stepSchema = z.discriminatedUnion("kind", [
     task: z.object({
       title: z.string().min(1).max(500),
       track: z.enum(CMD_TRACKS),
+      molecule: z.enum(CMD_MOLECULES).nullable().optional(),
+      subTrack: z.string().max(48).nullable().optional(),
       priority: z.number().int().min(0).max(2),
       dueDate: dayStr.nullable(),
     }),
@@ -472,6 +548,80 @@ export const stepSchema = z.discriminatedUnion("kind", [
     outreachStage: z.enum(CMD_OUTREACH_STAGES),
     memo: z.string().max(2000).nullable(),
     before: z.object({ outreachStage: z.string().nullable() }),
+  }),
+  z.object({
+    kind: z.literal("payment.create"),
+    label: z.string(),
+    payment: z.object({
+      subjectType: z.enum(["supplier", "opportunity", "account"]),
+      subjectId: id,
+      title: z.string().min(1).max(200),
+      amount: z.number().min(0).nullable(),
+      currency: z.enum(["CNY", "USD", "EUR"]),
+      dueDate: dayStr.nullable(),
+      invoiceStatus: z.enum(["none", "received", "issued"]),
+      paidStatus: z.enum(["pending", "sent", "settled"]),
+      note: z.string().max(500).nullable(),
+    }),
+  }),
+  z.object({
+    kind: z.literal("payment.update"),
+    label: z.string(),
+    id,
+    title: z.string(),
+    invoiceStatus: z.enum(["none", "received", "issued"]).optional(),
+    paidStatus: z.enum(["pending", "sent", "settled"]).optional(),
+    dueDate: dayStr.nullable().optional(),
+    note: z.string().max(500).nullable().optional(),
+    before: z.object({ invoiceStatus: z.string(), paidStatus: z.string(), dueDate: dayStr.nullable() }),
+  }),
+  z.object({
+    kind: z.literal("compliance.create"),
+    label: z.string(),
+    compliance: z.object({
+      category: z.enum(["regulatory", "strain_ip", "governance"]),
+      title: z.string().min(1).max(255),
+      counterparty: z.string().max(255).nullable(),
+      stage: z.enum(COMPLIANCE_STAGES),
+      dueDate: dayStr.nullable(),
+      owner: z.string().max(120).nullable(),
+      scopeRights: z.string().max(2000).nullable(),
+    }),
+  }),
+  z.object({
+    kind: z.literal("compliance.material.add"),
+    label: z.string(),
+    material: z.object({
+      complianceId: id,
+      title: z.string().min(1).max(255),
+      owner: z.string().max(120).nullable(),
+      status: z.enum(COMPLIANCE_MATERIAL_STATUSES),
+      dueDate: dayStr.nullable(),
+      docUrl: z.string().max(1000).nullable(),
+    }),
+  }),
+  z.object({
+    kind: z.literal("compliance.material.status"),
+    label: z.string(),
+    id,
+    title: z.string(),
+    status: z.enum(COMPLIANCE_MATERIAL_STATUSES),
+    dueDate: dayStr.nullable().optional(),
+    note: z.string().max(500).nullable().optional(),
+    before: z.object({ status: z.string(), dueDate: dayStr.nullable() }),
+  }),
+  z.object({
+    kind: z.literal("doc.create"),
+    label: z.string(),
+    doc: z.object({
+      subjectType: z.enum(["account", "opportunity", "supplier", "compliance"]),
+      subjectId: id,
+      title: z.string().min(1).max(255),
+      docKind: z.enum(["nda", "contract", "quote", "proposal", "coa", "report", "qualification", "caseStudy", "other"]),
+      signStatus: z.enum(["draft", "waiting_us", "waiting_them", "signed", "expired"]),
+      expiresAt: dayStr.nullable(),
+      url: z.string().max(1000).nullable(),
+    }),
   }),
 ]);
 

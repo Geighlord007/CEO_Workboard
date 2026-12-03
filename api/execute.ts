@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { getDb } from "./queries/connection";
-import { tasks, risks, notes, events, milestones, activity, accounts, contacts, opportunities, suppliers, samples, rfqs, suppliersQualityEvents, investors } from "@db/schema";
+import { tasks, risks, notes, events, milestones, activity, accounts, contacts, opportunities, suppliers, samples, rfqs, suppliersQualityEvents, investors, paymentMilestones, complianceItems, complianceMaterials, docs } from "@db/schema";
 import { stepSchema } from "@contracts/commands";
 import type { Step } from "@contracts/commands";
 import { dayFmt } from "./helpers";
@@ -72,6 +72,8 @@ async function applyStep(tx: Tx, s: Step, at: number): Promise<void> {
       const patch: Partial<typeof tasks.$inferInsert> = {};
       if (s.patch.title !== undefined) patch.title = s.patch.title;
       if (s.patch.track !== undefined) patch.track = s.patch.track;
+      if (s.patch.molecule !== undefined) patch.molecule = s.patch.molecule;
+      if (s.patch.subTrack !== undefined) patch.subTrack = s.patch.subTrack;
       if (s.patch.priority !== undefined) patch.priority = s.patch.priority;
       if (s.patch.dueDate !== undefined) patch.dueDate = s.patch.dueDate;
       await ensureAffected(
@@ -86,6 +88,8 @@ async function applyStep(tx: Tx, s: Step, at: number): Promise<void> {
       await tx.insert(tasks).values({
         title: s.task.title,
         track: s.task.track,
+        molecule: s.task.molecule ?? null,
+        subTrack: s.task.subTrack ?? null,
         priority: s.task.priority,
         dueDate: s.task.dueDate,
         weekOf: s.weekOf,
@@ -314,6 +318,76 @@ async function applyStep(tx: Tx, s: Step, at: number): Promise<void> {
       );
       break;
     }
+
+    case "payment.create":
+      await tx.insert(paymentMilestones).values({
+        subjectType: s.payment.subjectType,
+        subjectId: s.payment.subjectId,
+        title: s.payment.title,
+        amount: s.payment.amount != null ? String(s.payment.amount) : null,
+        currency: s.payment.currency,
+        dueDate: s.payment.dueDate,
+        invoiceStatus: s.payment.invoiceStatus,
+        paidStatus: s.payment.paidStatus,
+        note: s.payment.note,
+      });
+      break;
+
+    case "payment.update": {
+      const set: Partial<typeof paymentMilestones.$inferInsert> = {};
+      if (s.invoiceStatus) set.invoiceStatus = s.invoiceStatus;
+      if (s.paidStatus) {
+        set.paidStatus = s.paidStatus;
+        if (s.paidStatus === "settled") set.paidAt = dayFmt(new Date());
+      }
+      if (s.dueDate !== undefined) set.dueDate = s.dueDate;
+      if (s.note !== undefined) set.note = s.note;
+      await ensureAffected(tx.update(paymentMilestones).set(set).where(eq(paymentMilestones.id, s.id)), at, "付款节点已不存在");
+      break;
+    }
+
+    case "compliance.create":
+      await tx.insert(complianceItems).values({
+        category: s.compliance.category,
+        title: s.compliance.title,
+        counterparty: s.compliance.counterparty,
+        stage: s.compliance.stage,
+        dueDate: s.compliance.dueDate,
+        owner: s.compliance.owner,
+        scopeRights: s.compliance.scopeRights,
+      });
+      break;
+
+    case "compliance.material.add":
+      await tx.insert(complianceMaterials).values({
+        complianceId: s.material.complianceId,
+        title: s.material.title,
+        owner: s.material.owner,
+        status: s.material.status,
+        dueDate: s.material.dueDate,
+        docUrl: s.material.docUrl,
+      });
+      break;
+
+    case "compliance.material.status": {
+      const set: Partial<typeof complianceMaterials.$inferInsert> = { status: s.status };
+      if (s.dueDate !== undefined) set.dueDate = s.dueDate;
+      if (s.note !== undefined) set.note = s.note;
+      await ensureAffected(tx.update(complianceMaterials).set(set).where(eq(complianceMaterials.id, s.id)), at, "合规材料已不存在");
+      break;
+    }
+
+    case "doc.create":
+      await tx.insert(docs).values({
+        subjectType: s.doc.subjectType,
+        subjectId: s.doc.subjectId,
+        title: s.doc.title,
+        kind: s.doc.docKind,
+        signStatus: s.doc.signStatus,
+        expiresAt: s.doc.expiresAt,
+        url: s.doc.url,
+      });
+      break;
   }
 }
 

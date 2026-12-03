@@ -150,6 +150,9 @@ export async function chatWithTools(params: {
   };
 
   try {
+    if (params.tools.length === 0) {
+      return await callUpstream({ messages: params.messages });
+    }
     return await callUpstream({ messages: params.messages, tools: params.tools, tool_choice: "auto" });
   } catch (err) {
     if (err instanceof LlmError && err.status != null && err.status >= 400 && err.status < 500) {

@@ -18,17 +18,15 @@ import {
   followups,
 } from "@db/schema";
 import { addDays, dayFmt, mondayOf } from "./helpers";
-
-const STAGE_PROB: Record<string, number> = {
-  identify: 10,
-  tech_discussion: 20,
-  proposal_quote: 40,
-  sample_poc: 60,
-  contract: 80,
-  delivery: 90,
-  won: 100,
-  lost: 0,
-};
+import {
+  CLOSED_OPP_STAGES,
+  INACTIVE_INVESTOR_STAGES,
+  STAGE_PROB,
+  isOverdueTask,
+  isPendingSample,
+  isStaleOpportunity,
+  toCnyEquivalent,
+} from "./metrics";
 
 async function ensureToken(): Promise<string> {
   const db = getDb();
@@ -72,6 +70,7 @@ export const reportRouter = createRouter({
       const [
         weekTasks,
         nextTasks,
+        openTasksAll,
         openRisks,
         ms,
         oppRows,
@@ -83,6 +82,7 @@ export const reportRouter = createRouter({
       ] = await Promise.all([
         db.select().from(tasks).where(eq(tasks.weekOf, weekOf)).orderBy(asc(tasks.done), asc(tasks.priority), asc(tasks.sortOrder), asc(tasks.id)),
         db.select().from(tasks).where(eq(tasks.weekOf, nextWeekOf)).orderBy(asc(tasks.priority), asc(tasks.sortOrder), asc(tasks.id)),
+        db.select({ done: tasks.done, dueDate: tasks.dueDate }).from(tasks).where(eq(tasks.done, false)),
         db.select().from(risks).where(eq(risks.resolved, false)).orderBy(asc(risks.level)),
         db.select().from(milestones).orderBy(asc(milestones.targetDate)),
         db.select().from(opportunities).orderBy(desc(opportunities.updatedAt)),
@@ -102,7 +102,7 @@ export const reportRouter = createRouter({
         : [];
       const conMap = new Map(conRows.map((c) => [c.id, c.name]));
 
-      const openOpps = oppRows.filter((o) => o.stage !== "won" && o.stage !== "lost");
+      const openOpps = oppRows.filter((o) => !CLOSED_OPP_STAGES.has(o.stage));
       let totalAmount = 0;
       let weighted = 0;
       let staleCount = 0;
@@ -110,15 +110,14 @@ export const reportRouter = createRouter({
       const staleOpps: { id: number; title: string; accountName: string; stage: string; nextActionDue: string | null }[] = [];
 
       for (const o of openOpps) {
-        const amt = Number(o.amountCny ?? 0);
+        const amt = toCnyEquivalent(o.amountCny, o.currency);
         const prob = o.probability ?? STAGE_PROB[o.stage] ?? 0;
         totalAmount += amt;
         weighted += (amt * prob) / 100;
         oppByStage[o.stage] = oppByStage[o.stage] ?? { count: 0, amount: 0 };
         oppByStage[o.stage].count++;
         oppByStage[o.stage].amount += amt;
-        const act = o.lastActivityAt ? new Date(o.lastActivityAt) : o.updatedAt;
-        if ((o.nextActionDue && o.nextActionDue < today) || act < staleCutoff) {
+        if (isStaleOpportunity(o, today, staleCutoff)) {
           staleCount++;
           staleOpps.push({
             id: o.id,
@@ -133,16 +132,17 @@ export const reportRouter = createRouter({
       const invByStage: Record<string, number> = {};
       for (const inv of invRows) invByStage[inv.stage] = (invByStage[inv.stage] ?? 0) + 1;
       const activeInvestors = invRows
-        .filter((i) => !["to_contact", "funded", "declined", "withdrawn"].includes(i.stage))
+        .filter((i) => !INACTIVE_INVESTOR_STAGES.has(i.stage))
         .slice(0, 8);
 
       const activeSuppliers = supRows.filter((s) => !["completed", "terminated"].includes(s.stage));
       const executingContracts = activeSuppliers.filter((s) => s.stage === "executing" || s.stage === "contract");
       const supplierAlerts = activeSuppliers.filter((s) => s.risk === "H" || s.singleSource).slice(0, 8);
 
-      const overdueTasks = weekTasks.filter((t) => !t.done && t.dueDate && t.dueDate < today);
+      // 与 wb_briefing / wb_ceo_report 共享跨周逾期口径
+      const overdueTasks = openTasksAll.filter((t) => isOverdueTask(t, today));
       const pendingSamples = sampleRows
-        .filter((s) => s.status !== "passed" && s.status !== "failed" && ((s.followUpAt && s.followUpAt < today) || (s.sentAt && s.sentAt <= sampleCutoff)))
+        .filter((s) => isPendingSample(s, today, sampleCutoff))
         .slice(0, 6);
 
       const recentFollowups = recentFollowupRows.map((f) => ({

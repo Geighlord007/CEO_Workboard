@@ -70,8 +70,18 @@ export function relStageLabel(type: RelationshipType, stage: string, locale: Loc
   return map?.[stage] ?? stage;
 }
 
-const TRACK_EN: Record<string, string> = { bd: "BD", research: "Research", supplier: "Suppliers", ceo: "CEO" };
-const TRACK_ZH: Record<string, string> = { bd: "BD 拓展", research: "战略 · 调研", supplier: "供应商协调", ceo: "CEO 支持" };
+const TRACK_EN: Record<string, string> = {
+  market_research: "Market research", process_dev: "Process dev", product_dev: "Product dev",
+  regulatory: "Regulatory", commercial: "Commercial", logistics: "Logistics",
+  ceo: "Admin / CEO",
+  strain_dev: "Process dev", bd: "Commercial", research: "Market research", supplier: "Process dev",
+};
+const TRACK_ZH: Record<string, string> = {
+  market_research: "市场与产品调研 · Market research", process_dev: "工艺开发 · Process dev", product_dev: "产品开发 · Product dev",
+  regulatory: "法规申报 · Regulatory", commercial: "商业拓展 · Commercial", logistics: "物流寄运 · Logistics",
+  ceo: "行政与杂项 · Admin / CEO",
+  strain_dev: "工艺开发 · Process dev", bd: "商业拓展 · Commercial", research: "市场与产品调研 · Market research", supplier: "工艺开发 · Process dev",
+};
 export function trackLabel(track: string, locale: Locale): string {
   return (locale === "en" ? TRACK_EN[track] : TRACK_ZH[track]) ?? track;
 }

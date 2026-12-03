@@ -6,23 +6,14 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { asc, desc, eq } from "drizzle-orm";
 import { getDailyBriefing } from "../api/briefing";
-import { aggregateStats, getEntityDossier, proposeActions, searchWorkspace } from "../api/agentTools";
+import { aggregateStats, getEntityDossier, getMoleculeDossier, proposeActions, searchWorkspace } from "../api/agentTools";
 import { executeSteps, executeStepsInput } from "../api/execute";
 import { getDb } from "../api/queries/connection";
 import { addDays, dayFmt, mondayOf } from "../api/helpers";
+import { ensureV4Schema } from "../api/lib/schemaUpgrade";
+import { CLOSED_OPP_STAGES, computePipelineAmounts } from "../api/metrics";
 import { milestones, opportunities, risks, tasks } from "../db/schema";
 import { intentsSchema, type LlmIntents } from "../contracts/commands";
-
-const STAGE_PROB: Record<string, number> = {
-  identify: 10,
-  tech_discussion: 20,
-  proposal_quote: 40,
-  sample_poc: 60,
-  contract: 80,
-  delivery: 90,
-  won: 100,
-  lost: 0,
-};
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -47,19 +38,31 @@ const TOOLS: McpTool[] = [
   {
     name: "wb_search",
     description:
-      "跨 WorkBoard 全部业务与底账表检索（客户 accounts、联系人 contacts、商机 opportunities、供应商 suppliers、投资人 investors、公司库 companyLibrary、融资事件 fundingEvents、任务 tasks、风险 risks、笔记 notes、跟进 followups）。",
+      "跨 WorkBoard 全部业务与底账表检索（客户 accounts、联系人 contacts、商机 opportunities、供应商 suppliers、投资人 investors、公司库 company_library、融资事件 funding_events、任务 tasks、风险 risks、跟进 followups、法规 compliance、研究报告 research_reports、合同报价 docs、询价比价 rfqs、样品物流 samples）。",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "搜索关键词（公司名、人名、赛道、标签、城市或关键词）" },
+        query: { type: "string", description: "搜索关键词（公司名、分子名、人名、赛道、报告或关键词）" },
         scopes: {
           type: "array",
           items: { type: "string" },
-          description: "可选作用域：accounts / contacts / opportunities / suppliers / investors / companyLibrary / fundingEvents / tasks / risks / notes / followups；不填则默认全库检索。",
+          description: "可选作用域：accounts / contacts / opportunities / suppliers / investors / company_library / funding_events / tasks / risks / followups / compliance / research_reports / docs / rfqs / samples；不填则默认全库检索。",
         },
         limit: { type: "number", description: "每张表最多返回条数（1-30，默认 10）" },
       },
       required: ["query"],
+    },
+  },
+  {
+    name: "wb_molecule_dossier",
+    description:
+      "按核心分子（bLF / hOPN / BLG / CHASSIS）一键拉取跨表全景：任务、询价比价、关联合同、付款节点、法规申报进度、样品物流与关联研究报告（含云盘链接）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        molecule: { type: "string", enum: ["bLF", "hOPN", "BLG", "CHASSIS"] },
+      },
+      required: ["molecule"],
     },
   },
   {
@@ -148,12 +151,8 @@ async function buildCeoReport() {
     db.select().from(opportunities).orderBy(desc(opportunities.updatedAt)),
   ]);
 
-  const openOpps = oppRows.filter((o) => o.stage !== "won" && o.stage !== "lost");
-  const totalAmount = openOpps.reduce((s, o) => s + Number(o.amountCny ?? 0), 0);
-  const weightedAmount = openOpps.reduce((s, o) => {
-    const prob = o.probability ?? STAGE_PROB[o.stage] ?? 0;
-    return s + (Number(o.amountCny ?? 0) * prob) / 100;
-  }, 0);
+  const openOpps = oppRows.filter((o) => !CLOSED_OPP_STAGES.has(o.stage));
+  const { totalAmount, weightedAmount } = computePipelineAmounts(openOpps);
 
   return {
     weekOf,
@@ -180,7 +179,13 @@ async function buildCeoReport() {
     milestones: msRows.slice(0, 8),
   };
 }
+const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
+
 async function callTool(name: string, args: Record<string, unknown>) {
+  if (!TOOL_NAMES.has(name)) {
+    throw new Error(`未知工具: ${name}`);
+  }
+  await ensureV4Schema();
   switch (name) {
     case "wb_briefing":
       return await getDailyBriefing();
@@ -194,6 +199,10 @@ async function callTool(name: string, args: Record<string, unknown>) {
         .parse(args);
       return await searchWorkspace(parsed.query, parsed.scopes, parsed.limit ?? 10);
     }
+    case "wb_molecule_dossier": {
+      const parsed = z.object({ molecule: z.enum(["bLF", "hOPN", "BLG", "CHASSIS"]) }).parse(args);
+      return await getMoleculeDossier(parsed.molecule);
+    }
     case "wb_dossier": {
       const parsed = z
         .object({
@@ -206,7 +215,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case "wb_stats": {
       const parsed = z
         .object({
-          dimension: z.enum(["investor_stage", "supplier_category", "opportunity_stage", "account_stage", "contact_role"]),
+          dimension: z.enum(["investor_stage", "supplier_category", "opportunity_stage", "account_stage", "contact_role", "research_category"]),
         })
         .parse(args);
       return await aggregateStats(parsed.dimension);

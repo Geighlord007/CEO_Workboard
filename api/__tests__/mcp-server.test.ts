@@ -16,6 +16,7 @@ describe("workboard-mcp JSON-RPC handler", () => {
     expect(names).toEqual([
       "wb_briefing",
       "wb_search",
+      "wb_molecule_dossier",
       "wb_dossier",
       "wb_stats",
       "wb_ceo_report",

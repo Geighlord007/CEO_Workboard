@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { LangToggle } from "@/components/LocaleControls";
@@ -15,6 +15,10 @@ import { InvestorsTable } from "@/components/modules/InvestorsTable";
 import { PeopleTable } from "@/components/modules/PeopleTable";
 import { CompaniesTable } from "@/components/modules/CompaniesTable";
 import { FundingEventsTable } from "@/components/modules/FundingEventsTable";
+import { CompliancePage } from "@/components/modules/CompliancePage";
+import { ContractsPage } from "@/components/modules/ContractsPage";
+import { RfqsPage } from "@/components/modules/RfqsPage";
+import { ResearchReportsPage } from "@/components/modules/ResearchReportsPage";
 import { MobileDock } from "@/components/dash/MobileDock";
 import { InstallPwa } from "@/components/InstallPwa";
 
@@ -38,13 +42,15 @@ function DotLogo({ size = 18 }: { size?: number }) {
   );
 }
 
-type ModuleKey = "business" | "procurement" | "funding" | "people" | "intel" | "report";
+type ModuleKey = "business" | "procurement" | "funding" | "people" | "intel" | "compliance" | "contracts" | "report";
 type SubKey =
   | "customersTable" | "oppsTable" | "followupsBiz" | "samples"
-  | "suppliersTable" | "followupsSup"
+  | "suppliersTable" | "rfqsTable" | "followupsSup"
   | "investorsTable" | "followupsInv"
   | "peopleTable" | "followupsPeople"
-  | "companies" | "fundingEvents"
+  | "companies" | "fundingEvents" | "researchReports"
+  | "complianceItems"
+  | "contractsLedger"
   | "report";
 
 interface Sub { key: SubKey; label: string; en: string; el: (isAdmin: boolean) => React.ReactNode }
@@ -64,6 +70,7 @@ const MODULES: Module[] = [
     key: "procurement", label: "采购", en: "Procurement",
     subs: [
       { key: "suppliersTable", label: "供应商", en: "Suppliers", el: (a) => <SuppliersTable isAdmin={a} /> },
+      { key: "rfqsTable", label: "询价比价", en: "RFQs", el: (a) => <RfqsPage isAdmin={a} /> },
       { key: "followupsSup", label: "跟进", en: "Follow-ups", el: (a) => <FollowupsPage types={["supplier"]} isAdmin={a} /> },
     ],
   },
@@ -84,9 +91,18 @@ const MODULES: Module[] = [
   {
     key: "intel", label: "情报", en: "Intelligence",
     subs: [
+      { key: "researchReports", label: "研究报告", en: "Research Reports", el: (a) => <ResearchReportsPage isAdmin={a} /> },
       { key: "companies", label: "公司档案", en: "Companies", el: (a) => <CompaniesTable isAdmin={a} /> },
       { key: "fundingEvents", label: "融资事件", en: "Funding Events", el: (a) => <FundingEventsTable isAdmin={a} /> },
     ],
+  },
+  {
+    key: "compliance", label: "法规申报", en: "Regulatory Dossier",
+    subs: [{ key: "complianceItems", label: "申报卷宗与材料清单", en: "Dossiers & Checklists", el: (a) => <CompliancePage isAdmin={a} /> }],
+  },
+  {
+    key: "contracts", label: "合同台账", en: "Contracts",
+    subs: [{ key: "contractsLedger", label: "全部合同与云盘归档", en: "Contracts & Archive", el: (a) => <ContractsPage isAdmin={a} /> }],
   },
   {
     key: "report", label: "报表", en: "Reports",
@@ -98,9 +114,28 @@ export default function CrmPage() {
   const { user, isLoading, logout } = useAuth({ redirectOnUnauthenticated: true });
   useTheme();
   const { isEn, t } = useLocale();
-  const [mod, setMod] = useState<ModuleKey>("business");
-  const [sub, setSub] = useState<SubKey>("customersTable");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initMod = (() => {
+    const q = searchParams.get("mod") as ModuleKey | null;
+    return q && MODULES.some((m) => m.key === q) ? q : "business";
+  })();
+  const [mod, setMod] = useState<ModuleKey>(initMod);
+  const [sub, setSub] = useState<SubKey>(() => {
+    const activeMod = MODULES.find((m) => m.key === initMod) ?? MODULES[0];
+    const qSub = searchParams.get("sub") as SubKey | null;
+    return qSub && activeMod.subs.some((s) => s.key === qSub) ? qSub : activeMod.subs[0].key;
+  });
   const [aiOpen, setAiOpen] = useState(false);
+
+  useEffect(() => {
+    const qMod = searchParams.get("mod") as ModuleKey | null;
+    if (qMod && MODULES.some((m) => m.key === qMod)) {
+      setMod(qMod);
+      const targetMod = MODULES.find((m) => m.key === qMod) ?? MODULES[0];
+      const qSub = searchParams.get("sub") as SubKey | null;
+      setSub(qSub && targetMod.subs.some((s) => s.key === qSub) ? qSub : targetMod.subs[0].key);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -134,6 +169,7 @@ export default function CrmPage() {
   const pickModule = (m: Module) => {
     setMod(m.key);
     setSub(m.subs[0].key);
+    setSearchParams({ mod: m.key }, { replace: true });
   };
 
   return (

@@ -63,6 +63,7 @@ export function RisksCard({ compact }: { compact: boolean }) {
             <i style={{ width: 7, height: 7, borderRadius: 2, background: "var(--n-faint)", flex: "none" }} />
             <span style={{ flex: 1, fontSize: 12, textDecoration: "line-through" }}>{r.title}</span>
             <button className="nicon" title={t("Reopen", "重新打开")} onClick={() => setResolved.mutate({ id: r.id, resolved: false })}>↺</button>
+            <button className="nicon" title={t("Delete", "删除")} onClick={() => remove.mutate({ id: r.id })}>×</button>
           </div>
         ))}
       </div>

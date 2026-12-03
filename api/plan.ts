@@ -4,11 +4,13 @@
  * 任何引用不到、不合法、冲突的意图都会被拦下并回给用户原因，绝不猜测执行。
  */
 import { z } from "zod";
+import { normalizeComplianceStage } from "@contracts/crm";
 import {
   intentsSchema,
   stepSchema,
   type PlanReply,
   type LlmIntents,
+  CMD_TRACKS,
   CMD_ACCOUNT_KINDS,
   CMD_CONTACT_ROLES,
   CMD_OPP_STAGES,
@@ -28,7 +30,7 @@ export interface TaskRow {
   id: number;
   title: string;
   weekOf: string;
-  track: "bd" | "research" | "supplier" | "ceo";
+  track: (typeof CMD_TRACKS)[number];
   priority: number;
   done: boolean;
   dueDate: string | null;
@@ -67,13 +69,26 @@ export interface PlanCtx {
   investors?: { id: number; name: string; stage: string }[];
   /** 人脉快照（按需加载） */
   contacts?: { id: number; name: string; outreachStage: string | null }[];
+  /** 付款节点快照（按需加载） */
+  payments?: { id: number; title: string; invoiceStatus: string; paidStatus: string; dueDate: string | null }[];
+  /** 合规专项快照（按需加载） */
+  compliances?: { id: number; title: string }[];
+  /** 合规材料清单快照（按需加载） */
+  complianceMaterials?: { id: number; complianceId: number; title: string; status: string; dueDate: string | null }[];
 }
 
-const TRACK_CN: Record<TaskRow["track"], string> = {
-  bd: "BD拓展",
-  research: "调研",
-  supplier: "供应商",
-  ceo: "CEO",
+const TRACK_CN: Record<string, string> = {
+  market_research: "市场与产品调研",
+  strain_dev: "工艺开发",
+  process_dev: "工艺开发",
+  product_dev: "产品开发",
+  regulatory: "法规申报",
+  commercial: "商业拓展",
+  logistics: "物流寄运",
+  bd: "商业拓展",
+  research: "市场研究",
+  supplier: "菌株/供应商",
+  ceo: "CEO重点",
 };
 const ACCOUNT_KIND_CN: Record<(typeof CMD_ACCOUNT_KINDS)[number], string> = {
   company: "公司",
@@ -113,6 +128,8 @@ const ACTIVITY_KIND_CN: Record<(typeof CMD_ACTIVITY_KINDS)[number], string> = {
 const SAMPLE_STATUS_CN: Record<(typeof CMD_SAMPLE_STATUS)[number], string> = {
   requested: "待寄",
   sent: "已寄出",
+  in_transit: "清关/转运中",
+  delivered: "已签收",
   testing: "测试中",
   passed: "通过",
   failed: "失败",
@@ -162,7 +179,16 @@ function parseLooseIntents(text: string): { data: LlmIntents } | { error: string
   }
   const r = intentsSchema.safeParse(parsed);
   if (!r.success) {
-    return { error: "模型返回了不支持的操作，已拦截（如需新能力请升级助手）" };
+    const details = r.error.issues
+      .slice(0, 4)
+      .map((iss) => {
+        const path = iss.path.length ? iss.path.join(".") : "root";
+        return `${path}: ${iss.message}`;
+      })
+      .join("；");
+    return {
+      error: `参数校验未通过（${details}）。请确认每条 intent 使用 kind 字段并按 schema 传参（例如 followup.log 须传 kind/entityType/entityId/title）。`,
+    };
   }
   return { data: r.data };
 }
@@ -182,6 +208,9 @@ export function planFromIntents(rawLlmText: string, ctx: PlanCtx): PlanReply {
   const supplierById = new Map(ctx.suppliers.map((s) => [s.id, s]));
   const investorById = new Map((ctx.investors ?? []).map((i) => [i.id, i]));
   const contactById = new Map((ctx.contacts ?? []).map((c) => [c.id, c]));
+  const paymentById = new Map((ctx.payments ?? []).map((p) => [p.id, p]));
+  const complianceById = new Map((ctx.compliances ?? []).map((c) => [c.id, c]));
+  const materialById = new Map((ctx.complianceMaterials ?? []).map((m) => [m.id, m]));
   const weekSet = new Set(ctx.allowedWeeks);
   const weekTag = (w: string) =>
     ctx.allowedWeeks.indexOf(w) === -1
@@ -247,17 +276,19 @@ export function planFromIntents(rawLlmText: string, ctx: PlanCtx): PlanReply {
           break;
         }
         if (!once(`task.create:${it.title}:${it.weekOf}`)) break;
-        const track = it.track ?? "bd";
+        const track = it.track ?? "commercial";
         push({
           kind: "task.create",
           weekOf: it.weekOf,
           task: {
             title: it.title,
             track,
+            molecule: it.molecule ?? null,
+            subTrack: it.subTrack ?? null,
             priority: it.priority ?? 1,
             dueDate: it.dueDate ?? null,
           },
-          label: `新建任务「${short(it.title)}」· ${TRACK_CN[track]} · ${weekTag(it.weekOf)}`,
+          label: `新建任务「${short(it.title)}」· ${TRACK_CN[track] ?? track}${it.molecule ? `(${it.molecule})` : ""} · ${weekTag(it.weekOf)}`,
         });
         break;
       }
@@ -663,6 +694,116 @@ export function planFromIntents(rawLlmText: string, ctx: PlanCtx): PlanReply {
           outreachStage: it.outreachStage,
           memo: it.memo ?? null,
           before: { outreachStage: con.outreachStage },
+        });
+        break;
+      }
+      case "payment.create": {
+        const subjectName =
+          it.subjectType === "supplier" ? supplierById.get(it.subjectId)?.name
+            : it.subjectType === "opportunity" ? oppById.get(it.subjectId)?.title
+              : accountById.get(it.subjectId)?.name;
+        if (!subjectName) return badTarget(it.subjectType === "supplier" ? "供应商" : it.subjectType === "opportunity" ? "商机" : "客户", it.subjectId);
+        const cur = it.currency ?? "CNY";
+        push({
+          kind: "payment.create",
+          label: `新增付款节点「${short(it.title)}」(${subjectName}${it.amount != null ? ` · ${cur} ${it.amount}` : ""})`,
+          payment: {
+            subjectType: it.subjectType,
+            subjectId: it.subjectId,
+            title: it.title,
+            amount: it.amount ?? null,
+            currency: cur,
+            dueDate: it.dueDate ?? null,
+            invoiceStatus: it.invoiceStatus ?? "none",
+            paidStatus: it.paidStatus ?? "pending",
+            note: it.note ?? null,
+          },
+        });
+        break;
+      }
+      case "payment.update": {
+        const pm = paymentById.get(it.id);
+        if (!pm) return badTarget("付款节点", it.id);
+        push({
+          kind: "payment.update",
+          label: `更新付款节点「${short(pm.title)}」`,
+          id: pm.id,
+          title: pm.title,
+          invoiceStatus: it.invoiceStatus,
+          paidStatus: it.paidStatus,
+          dueDate: it.dueDate,
+          note: it.note,
+          before: { invoiceStatus: pm.invoiceStatus, paidStatus: pm.paidStatus, dueDate: pm.dueDate },
+        });
+        break;
+      }
+      case "compliance.create": {
+        push({
+          kind: "compliance.create",
+          label: `新建法规申报卷宗「${short(it.title)}」`,
+          compliance: {
+            category: it.category ?? "regulatory",
+            title: it.title,
+            counterparty: it.counterparty ?? null,
+            stage: normalizeComplianceStage(it.stage ?? "intake_eval"),
+            dueDate: it.dueDate ?? null,
+            owner: it.owner ?? null,
+            scopeRights: it.scopeRights ?? null,
+          },
+        });
+        break;
+      }
+      case "compliance.material.add": {
+        const comp = complianceById.get(it.complianceId);
+        if (!comp) return badTarget("合规专项", it.complianceId);
+        push({
+          kind: "compliance.material.add",
+          label: `「${short(comp.title)}」新增准备材料：${short(it.title)}`,
+          material: {
+            complianceId: comp.id,
+            title: it.title,
+            owner: it.owner ?? null,
+            status: it.status ?? "todo",
+            dueDate: it.dueDate ?? null,
+            docUrl: it.docUrl ?? null,
+          },
+        });
+        break;
+      }
+      case "compliance.material.status": {
+        const mat = materialById.get(it.id);
+        if (!mat) return badTarget("合规材料", it.id);
+        push({
+          kind: "compliance.material.status",
+          label: `更新材料「${short(mat.title)}」→ ${it.status}`,
+          id: mat.id,
+          title: mat.title,
+          status: it.status,
+          dueDate: it.dueDate,
+          note: it.note,
+          before: { status: mat.status, dueDate: mat.dueDate },
+        });
+        break;
+      }
+      case "doc.create": {
+        const subjectName =
+          it.subjectType === "supplier" ? supplierById.get(it.subjectId)?.name
+            : it.subjectType === "opportunity" ? oppById.get(it.subjectId)?.title
+              : it.subjectType === "compliance" ? complianceById.get(it.subjectId)?.title
+                : accountById.get(it.subjectId)?.name;
+        if (!subjectName) return badTarget("关联对象", it.subjectId);
+        push({
+          kind: "doc.create",
+          label: `挂接协议/文件「${short(it.title)}」(${subjectName})`,
+          doc: {
+            subjectType: it.subjectType,
+            subjectId: it.subjectId,
+            title: it.title,
+            docKind: it.docKind ?? "contract",
+            signStatus: it.signStatus ?? "draft",
+            expiresAt: it.expiresAt ?? null,
+            url: it.url ?? null,
+          },
         });
         break;
       }

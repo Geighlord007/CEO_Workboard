@@ -569,7 +569,7 @@ body {
     display: flex;
   }
   .nx-dock-gap {
-    height: calc(76px + env(safe-area-inset-bottom, 0px));
+    height: calc(104px + env(safe-area-inset-bottom, 0px));
   }
   .nx-ai-fab {
     bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
@@ -675,7 +675,7 @@ body {
     gap: 8px;
   }
   .wb-main {
-    padding: 14px 12px 92px;
+    padding: 14px 12px 120px;
   }
   .wb-card-pad {
     padding: 16px;
@@ -692,8 +692,64 @@ body {
     scrollbar-width: none;
     padding-bottom: 2px;
     max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .wb-pill-scroll > * {
+    flex: none !important;
+    white-space: nowrap !important;
   }
   .wb-pill-scroll::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/* ---------- 手机端任务行两行自适应 & 询价比价卡片切换 ---------- */
+.wb-task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 2px;
+  border-bottom: 1px solid #f1f2f4;
+}
+.wb-task-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.wb-task-title {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.wb-task-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wb-rfq-mobile {
+  display: none;
+}
+@media (max-width: 760px) {
+  .wb-task-body {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+  .wb-task-title {
+    flex: none;
+    width: 100%;
+  }
+  .wb-rfq-desktop {
+    display: none !important;
+  }
+  .wb-rfq-mobile {
+    display: flex;
+    flex-direction: column;
   }
 }

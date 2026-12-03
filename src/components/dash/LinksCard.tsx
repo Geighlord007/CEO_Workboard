@@ -25,7 +25,7 @@ export function LinksCard({ compact }: { compact: boolean }) {
 
   return (
     <>
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 6, alignContent: "start" }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 6, alignContent: "start" }}>
         {(links ?? []).map((l) => (
           <div key={l.id} style={{ position: "relative" }} className="link-tile">
             <a
@@ -72,7 +72,7 @@ export function LinksCard({ compact }: { compact: boolean }) {
         <style>{`.link-tile:hover .link-del{opacity:1}`}</style>
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 8, flex: "none", flexWrap: "wrap" }}>
-        <input className="ninput" style={{ width: 92 }} placeholder={t("Label", "名称")} value={label}
+        <input className="ninput" style={{ width: 148 }} placeholder={t("Label", "名称")} value={label}
           onChange={(e) => setLabel(e.target.value)} maxLength={30} />
         <input className="ninput" style={{ flex: 1, minWidth: 120 }} placeholder="https://…" value={url}
           onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} maxLength={300} />

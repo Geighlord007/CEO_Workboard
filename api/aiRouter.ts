@@ -9,11 +9,12 @@ import { eq, inArray } from "drizzle-orm";
 import { createRouter, authedQuery, adminWrite } from "./middleware";
 import { getDb } from "./queries/connection";
 import { tasks, risks, notes, activity, accounts, opportunities, suppliers } from "@db/schema";
-import { addDays, dayFmt, mondayOf } from "./helpers";
+import { addDays, dayFmt, mondayOf, weekdayCn } from "./helpers";
 import { chatJson } from "./lib/llm";
 import { env } from "./lib/env";
 import { planFromIntents, type PlanCtx, type TaskRow, type RiskRow, type NoteRow } from "./plan";
-import { executeSteps, executeStepsInput, type ExecuteResult } from "./execute";
+import { executeSteps, type ExecuteResult } from "./execute";
+import { runApprovedProposal, saveProposal } from "./proposalStore";
 import { getDailyBriefing } from "./briefing";
 import { runPersonalAgent } from "./agent";
 import type { PlanReply } from "@contracts/commands";
@@ -46,7 +47,7 @@ export function buildSystemPrompt(): string {
 }
 
 export function buildUserPrompt(text: string, ctx: PlanCtx): string {
-  const todayLabel = `${ctx.today}（周${["日", "一", "二", "三", "四", "五", "六"][new Date(ctx.today + "T00:00:00").getDay()]}）`;
+  const todayLabel = `${ctx.today}（周${weekdayCn(ctx.today)}）`;
   const tasksJson = ctx.tasks.map((t) => ({
     id: t.id, title: t.title, weekOf: t.weekOf, track: t.track, priority: t.priority, done: t.done, dueDate: t.dueDate,
   }));
@@ -83,12 +84,19 @@ export const aiRouter = createRouter({
           .max(20),
       }),
     )
-    .mutation(({ input }) => runPersonalAgent(input.messages)),
+    .mutation(async ({ input, ctx }) => {
+      const res = await runPersonalAgent(input.messages);
+      if (res.proposedSteps.length > 0) {
+        const saved = await saveProposal(res.proposedSteps, ctx.user.email ?? ctx.user.name ?? null);
+        return { ...res, planId: saved.planId, planExpiresAt: saved.expiresAt };
+      }
+      return res;
+    }),
 
-  /** 解析一条指令 → 待确认步骤列表（不改数据） */
+  /** 兼容旧版指令解析入口（已收紧上下文规模，推荐使用 ai.chat） */
   plan: authedQuery
     .input(z.object({ text: z.string().trim().min(1).max(2000) }))
-    .mutation(async ({ input }): Promise<AiPlanResp> => {
+    .mutation(async ({ input, ctx }): Promise<AiPlanResp & { planId?: string; planExpiresAt?: string }> => {
       const { llm } = env;
       if (!llm.baseUrl || !llm.apiKey || !llm.model) {
         return {
@@ -105,21 +113,21 @@ export const aiRouter = createRouter({
         db.select().from(tasks).where(inArray(tasks.weekOf, [prevW, thisW, nextW])),
         db.select().from(risks),
         db.select().from(notes),
-        db.select({ id: accounts.id, name: accounts.name }).from(accounts).orderBy(accounts.name).limit(300),
+        db.select({ id: accounts.id, name: accounts.name }).from(accounts).orderBy(accounts.name).limit(50),
         db
           .select({ id: opportunities.id, title: opportunities.title, accountId: opportunities.accountId, stage: opportunities.stage })
           .from(opportunities)
-          .limit(500),
-        db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).orderBy(suppliers.name).limit(200),
+          .limit(60),
+        db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).orderBy(suppliers.name).limit(40),
       ]);
       const todayStr = dayFmt(new Date());
       const actRows = await db.select().from(activity).where(eq(activity.day, todayStr)).limit(1);
 
-      const ctx: PlanCtx = {
+      const planCtx: PlanCtx = {
         today: todayStr,
         allowedWeeks: [prevW, thisW, nextW],
         tasks: taskRows.map<TaskRow>((t) => ({
-          id: t.id, title: t.title, weekOf: t.weekOf, track: t.track, priority: t.priority,
+          id: t.id, title: t.title, weekOf: t.weekOf, track: t.track as TaskRow["track"], priority: t.priority,
           done: t.done, dueDate: t.dueDate, link: t.link, sortOrder: t.sortOrder, completedDay: t.completedDay,
         })),
         risks: riskRows.map<RiskRow>((r) => ({
@@ -132,7 +140,7 @@ export const aiRouter = createRouter({
         suppliers: supplierRows,
       };
 
-      const userPrompt = buildUserPrompt(input.text, ctx);
+      const userPrompt = buildUserPrompt(input.text, planCtx);
       let raw: string;
       try {
         raw = await chatJson({ system: buildSystemPrompt(), user: userPrompt });
@@ -144,11 +152,29 @@ export const aiRouter = createRouter({
           message: `智能助手暂不可用（${reason.slice(0, 120)}），请稍后再试。`,
         };
       }
-      return planFromIntents(raw, ctx);
+      const planned = planFromIntents(raw, planCtx);
+      if (planned.ok && planned.steps.length > 0) {
+        const saved = await saveProposal(planned.steps, ctx.user.email ?? ctx.user.name ?? null);
+        return { ...planned, planId: saved.planId, planExpiresAt: saved.expiresAt };
+      }
+      return planned;
     }),
 
-  /** 执行一组已确认的步骤（单事务，严格限定总助 adminWrite） */
+  /** 按服务端提案编号执行已勾选步骤（防篡改、防重复执行、单事务回滚、记录批准人） */
   execute: adminWrite
-    .input(executeStepsInput)
-    .mutation(async ({ input }): Promise<ExecuteResult> => executeSteps(input.steps)),
+    .input(
+      z.object({
+        planId: z.string().min(8).max(64),
+        selectedIndices: z.array(z.number().int().min(0).max(60)).min(1).max(60),
+      }),
+    )
+    .mutation(async ({ input, ctx }): Promise<ExecuteResult & { planId?: string; approvedBy?: string }> => {
+      const approver = ctx.user.email ?? ctx.user.name ?? `user#${ctx.user.id}`;
+      return runApprovedProposal({
+        planId: input.planId,
+        selectedIndices: input.selectedIndices,
+        approvedBy: approver,
+        executor: executeSteps,
+      });
+    }),
 });

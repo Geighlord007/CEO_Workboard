@@ -30,8 +30,31 @@ import {
   fundingEvents,
   followups,
   FOLLOWUP_ENTITY_TYPES,
+  paymentMilestones,
+  complianceItems,
+  complianceMaterials,
+  researchReports,
+  tasks,
+  MOLECULES,
 } from "@db/schema";
-import { REL_TYPES, isArchivedStage, type RelationshipType } from "@contracts/crm";
+import {
+  REL_TYPES,
+  CURRENCIES,
+  WAITING_ON_VALUES,
+  DOC_SIGN_STATUSES,
+  SAMPLE_DIRECTIONS,
+  COMPLIANCE_CATEGORIES,
+  COMPLIANCE_STAGES,
+  COMPLIANCE_MATERIAL_STATUSES,
+  RESEARCH_CATEGORIES,
+  RESEARCH_SOURCE_TYPES,
+  RESEARCH_STATUSES,
+  RESEARCH_MOLECULES,
+  normalizeComplianceStage,
+  isArchivedStage,
+  type RelationshipType,
+} from "@contracts/crm";
+import { toCnyEquivalent } from "./metrics";
 import {
   CMD_ACCOUNT_KINDS,
   CMD_CONTACT_ROLES,
@@ -74,10 +97,11 @@ export const crmRouter = createRouter({
       getDb().select().from(accounts).orderBy(asc(accounts.name)),
     ),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           name: z.string().trim().min(1).max(255),
+          relationshipType: z.enum(["client", "consultant", "partner"]).default("client"),
           kind: accountKindSchema.default("company"),
           industry: z.string().max(64).nullish(),
           source: z.string().max(32).nullish(),
@@ -89,6 +113,7 @@ export const crmRouter = createRouter({
           .insert(accounts)
           .values({
             name: input.name,
+            relationshipType: input.relationshipType,
             kind: input.kind,
             industry: input.industry ?? null,
             source: input.source ?? null,
@@ -164,10 +189,11 @@ export const crmRouter = createRouter({
         getDb().select().from(contacts).where(eq(contacts.accountId, input.accountId)).orderBy(asc(contacts.name)),
       ),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           accountId: z.number().int().positive().nullish(),
+          supplierId: z.number().int().positive().nullish(),
           name: z.string().trim().min(1).max(120),
           roleInDeal: contactRoleSchema.nullish(),
           title: z.string().max(120).nullish(),
@@ -181,6 +207,7 @@ export const crmRouter = createRouter({
       .mutation(async ({ input }) => {
         const [res] = await getDb().insert(contacts).values({
           accountId: input.accountId ?? null,
+          supplierId: input.supplierId ?? null,
           name: input.name,
           roleInDeal: input.roleInDeal ?? null,
           title: input.title ?? null,
@@ -193,7 +220,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -269,7 +296,10 @@ export const crmRouter = createRouter({
           title: z.string().trim().min(1).max(255),
           stage: oppStageSchema.default("identify"),
           amountCny: z.number().min(0).nullish(),
+          currency: z.enum(CURRENCIES).default("CNY"),
           expectedClose: z.string().regex(DAY_RE).nullish(),
+          waitingOn: z.enum(WAITING_ON_VALUES).nullish(),
+          waitingWho: z.string().max(120).nullish(),
           source: z.string().max(32).nullish(),
         }),
       )
@@ -279,7 +309,11 @@ export const crmRouter = createRouter({
           title: input.title,
           stage: input.stage,
           amountCny: input.amountCny != null ? String(input.amountCny) : null,
+          currency: input.currency,
           expectedClose: input.expectedClose ?? null,
+          waitingOn: input.waitingOn ?? null,
+          waitingWho: input.waitingWho ?? null,
+          waitingSince: input.waitingOn && input.waitingOn !== "none" ? dayFmt(new Date()) : null,
           source: input.source ?? null,
         });
         return { id: Number(res.insertId) };
@@ -292,10 +326,14 @@ export const crmRouter = createRouter({
           patch: z.object({
             stage: oppStageSchema.optional(),
             amountCny: z.number().min(0).nullish(),
+            currency: z.enum(CURRENCIES).optional(),
             probability: z.number().int().min(0).max(100).nullish(),
             expectedClose: z.string().regex(DAY_RE).nullish(),
             nextAction: z.string().max(500).nullish(),
             nextActionDue: z.string().regex(DAY_RE).nullish(),
+            waitingOn: z.enum(WAITING_ON_VALUES).nullish(),
+            waitingWho: z.string().max(120).nullish(),
+            waitingSince: z.string().regex(DAY_RE).nullish(),
             lostReason: z.string().max(255).nullish(),
             wonAt: z.string().regex(DAY_RE).nullish(),
             memo: z.string().nullish(),
@@ -322,10 +360,17 @@ export const crmRouter = createRouter({
           set.lostReason = p.lostReason ?? null;
         }
         if (p.amountCny !== undefined) set.amountCny = p.amountCny != null ? String(p.amountCny) : null;
+        if (p.currency !== undefined) set.currency = p.currency;
         if (p.probability !== undefined) set.probability = p.probability;
         if (p.expectedClose !== undefined) set.expectedClose = p.expectedClose;
         if (p.nextAction !== undefined) set.nextAction = p.nextAction;
         if (p.nextActionDue !== undefined) set.nextActionDue = p.nextActionDue;
+        if (p.waitingOn !== undefined) {
+          set.waitingOn = p.waitingOn;
+          set.waitingSince = p.waitingOn && p.waitingOn !== "none" ? (p.waitingSince ?? dayFmt(new Date())) : null;
+        }
+        if (p.waitingWho !== undefined) set.waitingWho = p.waitingWho;
+        if (p.waitingSince !== undefined && p.waitingOn === undefined) set.waitingSince = p.waitingSince;
         if (p.lostReason !== undefined && p.stage !== "lost") set.lostReason = p.lostReason;
         if (p.wonAt !== undefined) set.wonAt = p.wonAt;
         if (p.memo !== undefined) set.memo = p.memo;
@@ -351,6 +396,7 @@ export const crmRouter = createRouter({
       const rows = await db.select().from(opportunities);
 
       const byStage: Record<string, { count: number; amount: number }> = {};
+      const byCurrency: Record<string, number> = {};
       let totalAmount = 0;
       let weighted = 0;
       let staleCount = 0;
@@ -362,7 +408,10 @@ export const crmRouter = createRouter({
       const today = dayFmt(new Date());
       const staleCutoff = new Date(`${staleBefore}T00:00:00`);
       for (const row of rows) {
-        const amount = row.amountCny ? Number(row.amountCny) : 0;
+        const rawAmt = row.amountCny ? Number(row.amountCny) : 0;
+        const cur = (row.currency ?? "CNY").toUpperCase();
+        if (rawAmt > 0) byCurrency[cur] = (byCurrency[cur] ?? 0) + rawAmt;
+        const amount = toCnyEquivalent(rawAmt, cur);
         const stage = row.stage;
         byStage[stage] = byStage[stage] ?? { count: 0, amount: 0 };
         byStage[stage].count += 1;
@@ -384,7 +433,7 @@ export const crmRouter = createRouter({
         }
       }
 
-      return { byStage, totalAmount, weighted, staleCount, nextDueCount };
+      return { byStage, byCurrency, totalAmount: Math.round(totalAmount), weighted: Math.round(weighted), staleCount, nextDueCount };
     }),
   }),
 
@@ -449,8 +498,14 @@ export const crmRouter = createRouter({
         z.object({
           opportunityId: z.number().int().positive().nullish(),
           accountId: z.number().int().positive().nullish(),
+          supplierId: z.number().int().positive().nullish(),
+          direction: z.enum(SAMPLE_DIRECTIONS).default("outbound_client"),
+          molecule: z.enum(MOLECULES).nullish(),
           title: z.string().trim().min(1).max(255),
           qtySpec: z.string().max(120).nullish(),
+          tempRequirement: z.string().max(32).nullish(),
+          customsStatus: z.string().max(64).nullish(),
+          hasCoa: z.boolean().nullish(),
           sentAt: d.nullish(),
           tracking: z.string().max(120).nullish(),
           status: sampleStatusSchema.default("requested"),
@@ -460,8 +515,14 @@ export const crmRouter = createRouter({
         const [res] = await getDb().insert(samples).values({
           opportunityId: input.opportunityId ?? null,
           accountId: input.accountId ?? null,
+          supplierId: input.supplierId ?? null,
+          direction: input.direction,
+          molecule: input.molecule ?? null,
           title: input.title,
           qtySpec: input.qtySpec ?? null,
+          tempRequirement: input.tempRequirement ?? null,
+          customsStatus: input.customsStatus ?? null,
+          hasCoa: input.hasCoa ?? null,
           sentAt: input.sentAt ?? null,
           tracking: input.tracking ?? null,
           status: input.status,
@@ -475,6 +536,11 @@ export const crmRouter = createRouter({
           id: z.number().int().positive(),
           patch: z.object({
             status: sampleStatusSchema.optional(),
+            direction: z.enum(SAMPLE_DIRECTIONS).optional(),
+            molecule: z.enum(MOLECULES).nullish(),
+            tempRequirement: z.string().max(32).nullish(),
+            customsStatus: z.string().max(64).nullish(),
+            hasCoa: z.boolean().nullish(),
             feedback: z.string().max(2000).nullish(),
             followUpAt: d.nullish(),
             sentAt: d.nullish(),
@@ -486,6 +552,11 @@ export const crmRouter = createRouter({
         const p = input.patch;
         const set: Partial<typeof samples.$inferInsert> = {};
         if (p.status !== undefined) set.status = p.status;
+        if (p.direction !== undefined) set.direction = p.direction;
+        if (p.molecule !== undefined) set.molecule = p.molecule;
+        if (p.tempRequirement !== undefined) set.tempRequirement = p.tempRequirement;
+        if (p.customsStatus !== undefined) set.customsStatus = p.customsStatus;
+        if (p.hasCoa !== undefined) set.hasCoa = p.hasCoa;
         if (p.feedback !== undefined) set.feedback = p.feedback;
         if (p.followUpAt !== undefined) set.followUpAt = p.followUpAt;
         if (p.sentAt !== undefined) set.sentAt = p.sentAt;
@@ -507,12 +578,18 @@ export const crmRouter = createRouter({
           name: z.string().trim().min(1).max(255),
           category: z.string().max(32).nullish(),
           contactName: z.string().max(120).nullish(),
+          contactEmail: z.string().max(255).nullish(),
           contactPhone: z.string().max(60).nullish(),
           contactWechat: z.string().max(120).nullish(),
           amountCny: z.number().min(0).nullish(),
+          currency: z.enum(CURRENCIES).default("CNY"),
           startDate: d.nullish(),
           endDate: d.nullish(),
           accountTerms: z.string().max(120).nullish(),
+          nextAction: z.string().max(500).nullish(),
+          nextActionDue: d.nullish(),
+          waitingOn: z.enum(WAITING_ON_VALUES).nullish(),
+          waitingWho: z.string().max(120).nullish(),
           singleSource: z.boolean().default(false),
           risk: supplierRiskSchema.nullish(),
           memo: z.string().nullish(),
@@ -523,12 +600,20 @@ export const crmRouter = createRouter({
           name: input.name,
           category: input.category ?? null,
           contactName: input.contactName ?? null,
+          contactEmail: input.contactEmail ?? null,
           contactPhone: input.contactPhone ?? null,
           contactWechat: input.contactWechat ?? null,
           amountCny: input.amountCny != null ? String(input.amountCny) : null,
+          currency: input.currency,
           startDate: input.startDate ?? null,
           endDate: input.endDate ?? null,
           accountTerms: input.accountTerms ?? null,
+          nextAction: input.nextAction ?? null,
+          nextActionDue: input.nextActionDue ?? null,
+          waitingOn: input.waitingOn ?? null,
+          waitingWho: input.waitingWho ?? null,
+          waitingSince: input.waitingOn && input.waitingOn !== "none" ? dayFmt(new Date()) : null,
+          lastActivityAt: new Date(),
           singleSource: input.singleSource,
           risk: input.risk ?? null,
           memo: input.memo ?? null,
@@ -544,13 +629,20 @@ export const crmRouter = createRouter({
             name: z.string().min(1).max(255).optional(),
             category: z.string().max(32).nullish(),
             contactName: z.string().max(120).nullish(),
+            contactEmail: z.string().max(255).nullish(),
             contactPhone: z.string().max(60).nullish(),
             contactWechat: z.string().max(120).nullish(),
             stage: z.enum(SUPPLIER_STAGES).optional(),
             amountCny: z.number().min(0).nullish(),
+            currency: z.enum(CURRENCIES).optional(),
             startDate: d.nullish(),
             endDate: d.nullish(),
             accountTerms: z.string().max(120).nullish(),
+            nextAction: z.string().max(500).nullish(),
+            nextActionDue: d.nullish(),
+            waitingOn: z.enum(WAITING_ON_VALUES).nullish(),
+            waitingWho: z.string().max(120).nullish(),
+            waitingSince: d.nullish(),
             singleSource: z.boolean().nullish(),
             risk: supplierRiskSchema.nullish(),
             memo: z.string().nullish(),
@@ -567,13 +659,23 @@ export const crmRouter = createRouter({
         if (p.name !== undefined) set.name = p.name;
         if (p.category !== undefined) set.category = p.category;
         if (p.contactName !== undefined) set.contactName = p.contactName;
+        if (p.contactEmail !== undefined) set.contactEmail = p.contactEmail;
         if (p.contactPhone !== undefined) set.contactPhone = p.contactPhone;
         if (p.contactWechat !== undefined) set.contactWechat = p.contactWechat;
         if (p.stage !== undefined) set.stage = p.stage;
         if (p.amountCny !== undefined) set.amountCny = p.amountCny != null ? String(p.amountCny) : null;
+        if (p.currency !== undefined) set.currency = p.currency;
         if (p.startDate !== undefined) set.startDate = p.startDate;
         if (p.endDate !== undefined) set.endDate = p.endDate;
         if (p.accountTerms !== undefined) set.accountTerms = p.accountTerms;
+        if (p.nextAction !== undefined) set.nextAction = p.nextAction;
+        if (p.nextActionDue !== undefined) set.nextActionDue = p.nextActionDue;
+        if (p.waitingOn !== undefined) {
+          set.waitingOn = p.waitingOn;
+          set.waitingSince = p.waitingOn && p.waitingOn !== "none" ? (p.waitingSince ?? dayFmt(new Date())) : null;
+        }
+        if (p.waitingWho !== undefined) set.waitingWho = p.waitingWho;
+        if (p.waitingSince !== undefined && p.waitingOn === undefined) set.waitingSince = p.waitingSince;
         if (p.singleSource !== undefined) set.singleSource = p.singleSource ?? false;
         if (p.risk !== undefined) set.risk = p.risk;
         if (p.memo !== undefined) set.memo = p.memo;
@@ -581,6 +683,7 @@ export const crmRouter = createRouter({
         if (p.location !== undefined) set.location = p.location;
         if (p.ndaSigned !== undefined) set.ndaSigned = p.ndaSigned;
         if (p.ndaDate !== undefined) set.ndaDate = p.ndaDate;
+        if (Object.keys(set).length > 0) set.lastActivityAt = new Date();
         await getDb().update(suppliers).set(set).where(eq(suppliers.id, input.id));
       }),
 
@@ -590,6 +693,29 @@ export const crmRouter = createRouter({
   }),
 
   rfq: createRouter({
+    listAll: authedQuery.query(async () => {
+      const db = getDb();
+      const [rows, supRows, docRows] = await Promise.all([
+        db.select().from(rfqs).orderBy(desc(rfqs.id)).limit(200),
+        db.select({ id: suppliers.id, name: suppliers.name, stage: suppliers.stage }).from(suppliers),
+        db.select().from(docs).where(eq(docs.subjectType, "supplier")).orderBy(desc(docs.id)),
+      ]);
+      const supMap = new Map(supRows.map((s) => [s.id, s]));
+      const quoteDocsBySup = new Map<number, Array<{ id: number; title: string; url: string | null }>>();
+      for (const dc of docRows) {
+        if (dc.kind !== "quote" && dc.kind !== "proposal") continue;
+        const arr = quoteDocsBySup.get(dc.subjectId) ?? [];
+        arr.push({ id: dc.id, title: dc.title, url: dc.url });
+        quoteDocsBySup.set(dc.subjectId, arr);
+      }
+      return rows.map((r) => ({
+        ...r,
+        supplierName: supMap.get(r.supplierId)?.name ?? `供应商 #${r.supplierId}`,
+        supplierStage: supMap.get(r.supplierId)?.stage ?? null,
+        quoteDocs: quoteDocsBySup.get(r.supplierId) ?? [],
+      }));
+    }),
+
     list: authedQuery
       .input(z.object({ supplierId: z.number().int().positive().optional() }))
       .query(({ input }) => {
@@ -597,7 +723,7 @@ export const crmRouter = createRouter({
         return getDb().select().from(rfqs).where(where).orderBy(desc(rfqs.id));
       }),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           supplierId: z.number().int().positive(),
@@ -624,7 +750,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -665,7 +791,7 @@ export const crmRouter = createRouter({
           .orderBy(desc(suppliersQualityEvents.id));
       }),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
           supplierId: z.number().int().positive(),
@@ -686,7 +812,7 @@ export const crmRouter = createRouter({
         return { id: Number(res.insertId) };
       }),
 
-    update: adminWrite
+    update: authedQuery
       .input(
         z.object({
           id: z.number().int().positive(),
@@ -712,10 +838,35 @@ export const crmRouter = createRouter({
   }),
 
   doc: createRouter({
+    listAll: authedQuery.query(async () => {
+      const db = getDb();
+      const [rows, suppRows, acctRows, oppRows, compRows] = await Promise.all([
+        db.select().from(docs).orderBy(desc(docs.id)).limit(300),
+        db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers),
+        db.select({ id: accounts.id, name: accounts.name }).from(accounts),
+        db.select({ id: opportunities.id, title: opportunities.title }).from(opportunities),
+        db.select({ id: complianceItems.id, title: complianceItems.title }).from(complianceItems),
+      ]);
+      const supMap = new Map(suppRows.map((s) => [s.id, s.name]));
+      const accMap = new Map(acctRows.map((a) => [a.id, a.name]));
+      const oppMap = new Map(oppRows.map((o) => [o.id, o.title]));
+      const compMap = new Map(compRows.map((c) => [c.id, c.title]));
+      return rows.map((r) => {
+        const subjectName =
+          r.subjectType === "supplier" ? (supMap.get(r.subjectId) ?? `供应商 #${r.subjectId}`)
+            : r.subjectType === "account" ? (accMap.get(r.subjectId) ?? `客户 #${r.subjectId}`)
+              : r.subjectType === "opportunity" ? (oppMap.get(r.subjectId) ?? `商机 #${r.subjectId}`)
+                : r.subjectType === "compliance" ? (compMap.get(r.subjectId) ?? `法规卷宗 #${r.subjectId}`)
+                  : `${r.subjectType} #${r.subjectId}`;
+        const missingArchive = (r.kind === "contract" || r.kind === "nda") && r.signStatus !== "expired" && !r.url?.trim();
+        return { ...r, subjectName, missingArchive };
+      });
+    }),
+
     list: authedQuery
       .input(
         z.object({
-          subjectType: z.enum(["account", "opportunity", "sample", "supplier", "rfq"]),
+          subjectType: z.enum(["account", "opportunity", "sample", "supplier", "rfq", "compliance"]),
           subjectId: z.number().int().positive(),
         }),
       )
@@ -727,15 +878,19 @@ export const crmRouter = createRouter({
           .orderBy(desc(docs.id)),
       ),
 
-    create: adminWrite
+    create: authedQuery
       .input(
         z.object({
-          subjectType: z.enum(["account", "opportunity", "sample", "supplier", "rfq"]),
+          subjectType: z.enum(["account", "opportunity", "sample", "supplier", "rfq", "compliance"]),
           subjectId: z.number().int().positive(),
           kind: docKindSchema.nullish(),
           title: z.string().trim().min(1).max(255),
           url: z.string().max(1000).nullish(),
           version: z.number().int().positive().default(1),
+          signStatus: z.enum(DOC_SIGN_STATUSES).nullish(),
+          signedAt: d.nullish(),
+          expiresAt: d.nullish(),
+          threadUrl: z.string().max(1000).nullish(),
         }),
       )
       .mutation(async ({ input }) => {
@@ -746,8 +901,42 @@ export const crmRouter = createRouter({
           title: input.title,
           url: input.url ?? null,
           version: input.version,
+          signStatus: input.signStatus ?? null,
+          signedAt: input.signedAt ?? null,
+          expiresAt: input.expiresAt ?? null,
+          threadUrl: input.threadUrl ?? null,
         });
         return { id: Number(res.insertId) };
+      }),
+
+    update: authedQuery
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          patch: z.object({
+            title: z.string().trim().min(1).max(255).optional(),
+            kind: docKindSchema.nullish(),
+            signStatus: z.enum(DOC_SIGN_STATUSES).nullish(),
+            signedAt: d.nullish(),
+            expiresAt: d.nullish(),
+            url: z.string().max(1000).nullish(),
+            threadUrl: z.string().max(1000).nullish(),
+            version: z.number().int().positive().optional(),
+          }),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const p = input.patch;
+        const set: Partial<typeof docs.$inferInsert> = {};
+        if (p.title !== undefined) set.title = p.title;
+        if (p.kind !== undefined) set.kind = p.kind;
+        if (p.signStatus !== undefined) set.signStatus = p.signStatus;
+        if (p.signedAt !== undefined) set.signedAt = p.signedAt;
+        if (p.expiresAt !== undefined) set.expiresAt = p.expiresAt;
+        if (p.url !== undefined) set.url = p.url;
+        if (p.threadUrl !== undefined) set.threadUrl = p.threadUrl;
+        if (p.version !== undefined) set.version = p.version;
+        await getDb().update(docs).set(set).where(eq(docs.id, input.id));
       }),
 
     remove: adminWrite.input(idInput).mutation(async ({ input }) => {
@@ -855,6 +1044,33 @@ export const crmRouter = createRouter({
   /** 投资人/基金（融资侧；每轮独立，round 标记轮次） */
   investor: createRouter({
     list: authedQuery.query(() => getDb().select().from(investors).orderBy(asc(investors.name))),
+
+    create: authedQuery
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(255),
+          firm: z.string().max(255).nullish(),
+          round: z.string().max(32).nullish(),
+          stage: z.enum(INVESTOR_STAGES).default("contacted"),
+          contactName: z.string().max(120).nullish(),
+          contactTitle: z.string().max(120).nullish(),
+          contactEmail: z.string().max(255).nullish(),
+          memo: z.string().nullish(),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const [res] = await getDb().insert(investors).values({
+          name: input.name,
+          firm: input.firm ?? null,
+          round: input.round ?? null,
+          stage: input.stage,
+          contactName: input.contactName ?? null,
+          contactTitle: input.contactTitle ?? null,
+          contactEmail: input.contactEmail ?? null,
+          memo: input.memo ?? null,
+        });
+        return { id: Number(res.insertId) };
+      }),
 
     update: authedQuery
       .input(
@@ -1051,6 +1267,415 @@ export const crmRouter = createRouter({
     delete: adminWrite.input(idInput).mutation(async ({ input }) => {
       await getDb().delete(followups).where(eq(followups.id, input.id));
       return { ok: true };
+    }),
+  }),
+
+  /** 合同/项目付款与开票节点（多币种） */
+  payment: createRouter({
+    list: authedQuery
+      .input(
+        z.object({
+          subjectType: z.enum(["supplier", "opportunity", "account"]).optional(),
+          subjectId: z.number().int().positive().optional(),
+        }),
+      )
+      .query(({ input }) => {
+        const db = getDb();
+        if (input.subjectType && input.subjectId) {
+          return db
+            .select()
+            .from(paymentMilestones)
+            .where(and(eq(paymentMilestones.subjectType, input.subjectType), eq(paymentMilestones.subjectId, input.subjectId)))
+            .orderBy(asc(paymentMilestones.dueDate), asc(paymentMilestones.id));
+        }
+        return db.select().from(paymentMilestones).orderBy(asc(paymentMilestones.dueDate), desc(paymentMilestones.id)).limit(200);
+      }),
+
+    create: authedQuery
+      .input(
+        z.object({
+          subjectType: z.enum(["supplier", "opportunity", "account"]),
+          subjectId: z.number().int().positive(),
+          title: z.string().trim().min(1).max(200),
+          amount: z.number().min(0).nullish(),
+          currency: z.enum(CURRENCIES).default("CNY"),
+          dueCondition: z.string().max(255).nullish(),
+          dueDate: d.nullish(),
+          invoiceStatus: z.enum(["none", "received", "issued"]).default("none"),
+          paidStatus: z.enum(["pending", "sent", "settled"]).default("pending"),
+          paidAt: d.nullish(),
+          note: z.string().max(500).nullish(),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const [res] = await getDb().insert(paymentMilestones).values({
+          subjectType: input.subjectType,
+          subjectId: input.subjectId,
+          title: input.title,
+          amount: input.amount != null ? String(input.amount) : null,
+          currency: input.currency,
+          dueCondition: input.dueCondition ?? null,
+          dueDate: input.dueDate ?? null,
+          invoiceStatus: input.invoiceStatus,
+          paidStatus: input.paidStatus,
+          paidAt: input.paidAt ?? null,
+          note: input.note ?? null,
+        });
+        return { id: Number(res.insertId) };
+      }),
+
+    update: authedQuery
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          patch: z.object({
+            invoiceStatus: z.enum(["none", "received", "issued"]).optional(),
+            paidStatus: z.enum(["pending", "sent", "settled"]).optional(),
+            paidAt: d.nullish(),
+            dueDate: d.nullish(),
+            note: z.string().max(500).nullish(),
+          }),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const p = input.patch;
+        const set: Partial<typeof paymentMilestones.$inferInsert> = {};
+        if (p.invoiceStatus !== undefined) set.invoiceStatus = p.invoiceStatus;
+        if (p.paidStatus !== undefined) {
+          set.paidStatus = p.paidStatus;
+          if (p.paidStatus === "settled" && p.paidAt === undefined) set.paidAt = dayFmt(new Date());
+        }
+        if (p.paidAt !== undefined) set.paidAt = p.paidAt;
+        if (p.dueDate !== undefined) set.dueDate = p.dueDate;
+        if (p.note !== undefined) set.note = p.note;
+        await getDb().update(paymentMilestones).set(set).where(eq(paymentMilestones.id, input.id));
+      }),
+
+    remove: adminWrite.input(idInput).mutation(async ({ input }) => {
+      await getDb().delete(paymentMilestones).where(eq(paymentMilestones.id, input.id));
+    }),
+  }),
+
+  /** 合规 / 菌株 IP 授权 / 公司治理专项台账 */
+  compliance: createRouter({
+    list: authedQuery.query(async () => {
+      const db = getDb();
+      const [items, mats] = await Promise.all([
+        db.select().from(complianceItems).orderBy(asc(complianceItems.dueDate), desc(complianceItems.id)),
+        db.select().from(complianceMaterials).orderBy(asc(complianceMaterials.dueDate), asc(complianceMaterials.id)),
+      ]);
+      const today = dayFmt(new Date());
+      const byParent = new Map<number, typeof mats>();
+      for (const m of mats) {
+        const list = byParent.get(m.complianceId) ?? [];
+        list.push(m);
+        byParent.set(m.complianceId, list);
+      }
+      return items.map((it) => {
+        const list = byParent.get(it.id) ?? [];
+        const activeList = list.filter((m) => m.status !== "na");
+        const openList = activeList.filter((m) => m.status !== "done");
+        const materialDone = activeList.filter((m) => m.status === "done").length;
+        const overdueOrBlocked = openList.filter(
+          (m) => m.status === "blocked" || (m.dueDate != null && m.dueDate < today),
+        );
+        const currentStep = openList.find((m) => m.status === "in_progress") ?? openList[0] ?? null;
+        const datedOpen = openList.filter((m) => m.dueDate != null).sort((a, b) => a.dueDate!.localeCompare(b.dueDate!));
+        const nextDueDate = datedOpen[0]?.dueDate ?? it.dueDate ?? null;
+        return {
+          ...it,
+          stage: normalizeComplianceStage(it.stage),
+          materialTotal: activeList.length,
+          materialDone,
+          materialAlertCount: overdueOrBlocked.length,
+          nextBlocker: overdueOrBlocked[0]?.title ?? null,
+          currentStepTitle: currentStep?.title ?? null,
+          nextDueDate,
+        };
+      });
+    }),
+
+    create: authedQuery
+      .input(
+        z.object({
+          category: z.enum(COMPLIANCE_CATEGORIES).default("regulatory"),
+          molecule: z.enum(MOLECULES).nullish(),
+          title: z.string().trim().min(1).max(255),
+          counterparty: z.string().max(255).nullish(),
+          stage: z.enum(COMPLIANCE_STAGES).default("intake_eval"),
+          scopeRights: z.string().max(4000).nullish(),
+          dueDate: d.nullish(),
+          owner: z.string().max(120).nullish(),
+          docUrl: z.string().max(1000).nullish(),
+          memo: z.string().max(4000).nullish(),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const [res] = await getDb().insert(complianceItems).values({
+          category: input.category,
+          molecule: input.molecule ?? null,
+          title: input.title,
+          counterparty: input.counterparty ?? null,
+          stage: input.stage,
+          scopeRights: input.scopeRights ?? null,
+          dueDate: input.dueDate ?? null,
+          owner: input.owner ?? null,
+          docUrl: input.docUrl ?? null,
+          memo: input.memo ?? null,
+        });
+        return { id: Number(res.insertId) };
+      }),
+
+    update: authedQuery
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          patch: z.object({
+            category: z.enum(COMPLIANCE_CATEGORIES).optional(),
+            molecule: z.enum(MOLECULES).nullish(),
+            title: z.string().trim().min(1).max(255).optional(),
+            counterparty: z.string().max(255).nullish(),
+            stage: z.enum(COMPLIANCE_STAGES).optional(),
+            scopeRights: z.string().max(4000).nullish(),
+            dueDate: d.nullish(),
+            owner: z.string().max(120).nullish(),
+            docUrl: z.string().max(1000).nullish(),
+            memo: z.string().max(4000).nullish(),
+          }),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const p = input.patch;
+        const set: Partial<typeof complianceItems.$inferInsert> = {};
+        if (p.category !== undefined) set.category = p.category;
+        if (p.molecule !== undefined) set.molecule = p.molecule;
+        if (p.title !== undefined) set.title = p.title;
+        if (p.counterparty !== undefined) set.counterparty = p.counterparty;
+        if (p.stage !== undefined) set.stage = p.stage;
+        if (p.scopeRights !== undefined) set.scopeRights = p.scopeRights;
+        if (p.dueDate !== undefined) set.dueDate = p.dueDate;
+        if (p.owner !== undefined) set.owner = p.owner;
+        if (p.docUrl !== undefined) set.docUrl = p.docUrl;
+        if (p.memo !== undefined) set.memo = p.memo;
+        await getDb().update(complianceItems).set(set).where(eq(complianceItems.id, input.id));
+      }),
+
+    remove: adminWrite.input(idInput).mutation(async ({ input }) => {
+      await getDb().delete(complianceMaterials).where(eq(complianceMaterials.complianceId, input.id));
+      await getDb().delete(complianceItems).where(eq(complianceItems.id, input.id));
+    }),
+
+    /** 合规/GRAS 材料准备子清单 */
+    material: createRouter({
+      list: authedQuery
+        .input(z.object({ complianceId: z.number().int().positive() }))
+        .query(({ input }) =>
+          getDb()
+            .select()
+            .from(complianceMaterials)
+            .where(eq(complianceMaterials.complianceId, input.complianceId))
+            .orderBy(asc(complianceMaterials.dueDate), asc(complianceMaterials.id)),
+        ),
+
+      create: authedQuery
+        .input(
+          z.object({
+            complianceId: z.number().int().positive(),
+            title: z.string().trim().min(1).max(255),
+            owner: z.string().max(120).nullish(),
+            status: z.enum(COMPLIANCE_MATERIAL_STATUSES).default("todo"),
+            dueDate: d.nullish(),
+            docUrl: z.string().max(1000).nullish(),
+            note: z.string().max(500).nullish(),
+          }),
+        )
+        .mutation(async ({ input }) => {
+          const [res] = await getDb().insert(complianceMaterials).values({
+            complianceId: input.complianceId,
+            title: input.title,
+            owner: input.owner ?? null,
+            status: input.status,
+            dueDate: input.dueDate ?? null,
+            docUrl: input.docUrl ?? null,
+            note: input.note ?? null,
+          });
+          return { id: Number(res.insertId) };
+        }),
+
+      update: authedQuery
+        .input(
+          z.object({
+            id: z.number().int().positive(),
+            patch: z.object({
+              title: z.string().trim().min(1).max(255).optional(),
+              owner: z.string().max(120).nullish(),
+              status: z.enum(COMPLIANCE_MATERIAL_STATUSES).optional(),
+              dueDate: d.nullish(),
+              docUrl: z.string().max(1000).nullish(),
+              note: z.string().max(500).nullish(),
+            }),
+          }),
+        )
+        .mutation(async ({ input }) => {
+          const p = input.patch;
+          const set: Partial<typeof complianceMaterials.$inferInsert> = {};
+          if (p.title !== undefined) set.title = p.title;
+          if (p.owner !== undefined) set.owner = p.owner;
+          if (p.status !== undefined) set.status = p.status;
+          if (p.dueDate !== undefined) set.dueDate = p.dueDate;
+          if (p.docUrl !== undefined) set.docUrl = p.docUrl;
+          if (p.note !== undefined) set.note = p.note;
+          await getDb().update(complianceMaterials).set(set).where(eq(complianceMaterials.id, input.id));
+        }),
+
+      remove: authedQuery.input(idInput).mutation(async ({ input }) => {
+        await getDb().delete(complianceMaterials).where(eq(complianceMaterials.id, input.id));
+      }),
+    }),
+  }),
+
+  /** 分子切片聚合（供首页分子矩阵点击侧滑抽屉实时拉取跨表真相） */
+  molecule: createRouter({
+    dossier: authedQuery
+      .input(z.object({ molecule: z.enum(["bLF", "hOPN", "BLG", "CHASSIS"]) }))
+      .query(async ({ input }) => {
+        const db = getDb();
+        const mol = input.molecule;
+        const kwRe = mol === "BLG" ? /blg|乳球蛋白/i
+          : mol === "hOPN" ? /opn|骨桥蛋白/i
+            : mol === "bLF" ? /\bblf\b|乳铁蛋白|lactoferrin/i
+              : /ag11|菌株|黑曲霉|strain|chassis/i;
+        const [taskRows, rfqRows, docRows, payRows, compRows, matRows, sampleRows, supRows, reportRows] = await Promise.all([
+          db.select().from(tasks).orderBy(asc(tasks.done), asc(tasks.priority), desc(tasks.id)).limit(120),
+          db.select().from(rfqs).orderBy(desc(rfqs.id)).limit(120),
+          db.select().from(docs).orderBy(desc(docs.id)).limit(200),
+          db.select().from(paymentMilestones).orderBy(asc(paymentMilestones.dueDate), desc(paymentMilestones.id)).limit(120),
+          db.select().from(complianceItems).orderBy(desc(complianceItems.id)).limit(60),
+          db.select().from(complianceMaterials).orderBy(asc(complianceMaterials.id)).limit(200),
+          db.select().from(samples).orderBy(desc(samples.id)).limit(120),
+          db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers),
+          db.select().from(researchReports).orderBy(desc(researchReports.reportDate), desc(researchReports.id)).limit(120),
+        ]);
+        const supMap = new Map(supRows.map((s) => [s.id, s.name]));
+        const molTasks = taskRows.filter((t) => (mol === "CHASSIS" ? !t.molecule : t.molecule === mol));
+        const molComps = compRows
+          .filter((c) => (mol === "CHASSIS" ? !c.molecule : c.molecule === mol))
+          .map((c) => {
+            const mats = matRows.filter((m) => m.complianceId === c.id && m.status !== "na");
+            const done = mats.filter((m) => m.status === "done").length;
+            const open = mats.filter((m) => m.status !== "done");
+            const cur = open.find((m) => m.status === "in_progress") ?? open[0] ?? null;
+            const nextDue = open.map((m) => m.dueDate).filter((x): x is string => x != null).sort()[0] ?? c.dueDate ?? null;
+            return { ...c, stage: normalizeComplianceStage(c.stage), materialTotal: mats.length, materialDone: done, currentStepTitle: cur?.title ?? null, nextDueDate: nextDue };
+          });
+        const molCompIds = new Set(molComps.map((c) => c.id));
+        const molSamples = sampleRows
+          .filter((s) => (mol === "CHASSIS" ? !s.molecule : s.molecule === mol))
+          .map((s) => ({ ...s, supplierName: s.supplierId ? (supMap.get(s.supplierId) ?? null) : null }));
+        const molRfqs = rfqRows
+          .filter((r) => kwRe.test(`${r.item} ${r.memo ?? ""}`))
+          .map((r) => ({ ...r, supplierName: supMap.get(r.supplierId) ?? `供应商 #${r.supplierId}` }));
+        const matchedSupIds = new Set(molRfqs.map((r) => r.supplierId));
+        const molDocs = docRows
+          .filter((d) => (d.subjectType === "compliance" && molCompIds.has(d.subjectId)) || kwRe.test(d.title))
+          .map((d) => ({
+            ...d,
+            subjectName: d.subjectType === "supplier" ? (supMap.get(d.subjectId) ?? `供应商 #${d.subjectId}`) : d.subjectType === "compliance" ? (molComps.find((c) => c.id === d.subjectId)?.title ?? `法规 #${d.subjectId}`) : `#${d.subjectId}`,
+          }));
+        for (const d of molDocs) if (d.subjectType === "supplier") matchedSupIds.add(d.subjectId);
+        const molPayments = payRows
+          .filter((p) => kwRe.test(`${p.title} ${p.dueCondition ?? ""}`) || (p.subjectType === "supplier" && matchedSupIds.has(p.subjectId)))
+          .map((p) => ({ ...p, subjectName: p.subjectType === "supplier" ? (supMap.get(p.subjectId) ?? `供应商 #${p.subjectId}`) : `#${p.subjectId}` }));
+        const molReports = reportRows.filter(
+          (r) => r.status !== "archived" && (r.molecule === mol || (r.molecule === "MULTI" && kwRe.test(`${r.title} ${r.summary ?? ""} ${r.tags ?? ""}`))),
+        );
+        return { molecule: mol, tasks: molTasks, rfqs: molRfqs, docs: molDocs, payments: molPayments, compliances: molComps, samples: molSamples, reports: molReports };
+      }),
+  }),
+
+  /** 研究报告知识库台账（CRM → 情报 → 研究报告） */
+  researchReport: createRouter({
+    list: authedQuery.query(() =>
+      getDb()
+        .select()
+        .from(researchReports)
+        .orderBy(desc(researchReports.reportDate), desc(researchReports.id))
+        .limit(500),
+    ),
+
+    create: authedQuery
+      .input(
+        z.object({
+          title: z.string().trim().min(1).max(300),
+          category: z.enum(RESEARCH_CATEGORIES).default("04_markets"),
+          topic: z.string().max(120).nullish(),
+          molecule: z.enum(RESEARCH_MOLECULES).nullish(),
+          sourceType: z.enum(RESEARCH_SOURCE_TYPES).default("internal"),
+          status: z.enum(RESEARCH_STATUSES).default("final"),
+          reportDate: d.nullish(),
+          author: z.string().max(120).nullish(),
+          summary: z.string().max(4000).nullish(),
+          tags: z.string().max(500).nullish(),
+          driveUrl: z.string().max(1000).nullish(),
+          localPath: z.string().max(500).nullish(),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const [res] = await getDb().insert(researchReports).values({
+          title: input.title,
+          category: input.category,
+          topic: input.topic ?? null,
+          molecule: input.molecule ?? null,
+          sourceType: input.sourceType,
+          status: input.status,
+          reportDate: input.reportDate ?? null,
+          author: input.author ?? null,
+          summary: input.summary ?? null,
+          tags: input.tags ?? null,
+          driveUrl: input.driveUrl ?? null,
+          localPath: input.localPath ?? null,
+        });
+        return { id: Number(res.insertId) };
+      }),
+
+    update: authedQuery
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          patch: z.object({
+            title: z.string().trim().min(1).max(300).optional(),
+            category: z.enum(RESEARCH_CATEGORIES).optional(),
+            topic: z.string().max(120).nullish(),
+            molecule: z.enum(RESEARCH_MOLECULES).nullish(),
+            sourceType: z.enum(RESEARCH_SOURCE_TYPES).optional(),
+            status: z.enum(RESEARCH_STATUSES).optional(),
+            reportDate: d.nullish(),
+            author: z.string().max(120).nullish(),
+            summary: z.string().max(4000).nullish(),
+            tags: z.string().max(500).nullish(),
+            driveUrl: z.string().max(1000).nullish(),
+          }),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const p = input.patch;
+        const set: Partial<typeof researchReports.$inferInsert> = {};
+        if (p.title !== undefined) set.title = p.title;
+        if (p.category !== undefined) set.category = p.category;
+        if (p.topic !== undefined) set.topic = p.topic;
+        if (p.molecule !== undefined) set.molecule = p.molecule;
+        if (p.sourceType !== undefined) set.sourceType = p.sourceType;
+        if (p.status !== undefined) set.status = p.status;
+        if (p.reportDate !== undefined) set.reportDate = p.reportDate;
+        if (p.author !== undefined) set.author = p.author;
+        if (p.summary !== undefined) set.summary = p.summary;
+        if (p.tags !== undefined) set.tags = p.tags;
+        if (p.driveUrl !== undefined) set.driveUrl = p.driveUrl;
+        await getDb().update(researchReports).set(set).where(eq(researchReports.id, input.id));
+      }),
+
+    remove: adminWrite.input(idInput).mutation(async ({ input }) => {
+      await getDb().delete(researchReports).where(eq(researchReports.id, input.id));
     }),
   }),
 });

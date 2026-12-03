@@ -37,14 +37,35 @@ export type InsertUser = typeof users.$inferInsert;
  * 所有日期字段统一存本地日期字符串 "YYYY-MM-DD"，避免时区换算问题。
  * ==========================================================================*/
 
-/** 业务线枚举：BD 拓展 / 战略与市场调研 / 供应商协调 / CEO 支持 */
-export const TRACKS = ["bd", "research", "supplier", "ceo"] as const;
+/** 6 大核心业务主线（兼容旧值 strain_dev/bd/research/supplier/ceo） */
+export const TRACKS = [
+  "market_research",
+  "process_dev",
+  "product_dev",
+  "regulatory",
+  "commercial",
+  "logistics",
+  "strain_dev",
+  "bd",
+  "research",
+  "supplier",
+  "ceo",
+] as const;
+
+/** 三大核心分子管线 */
+export const MOLECULES = ["bLF", "hOPN", "BLG"] as const;
 
 /** 任务表：weekly 任务清单，weekOf = 所属周的周一日期 */
 export const tasks = mysqlTable("tasks", {
   id: serial("id").primaryKey(),
   title: varchar("title", { length: 500 }).notNull(),
-  track: mysqlEnum("track", TRACKS).notNull(),
+  track: varchar("track", { length: 32 }).notNull().default("commercial"),
+  /** 关联分子：bLF / hOPN / BLG（可空） */
+  molecule: varchar("molecule", { length: 24 }),
+  /** 子分类/阶段（如 lab_scale / pilot_scale / purification / molecule_product 等，可空） */
+  subTrack: varchar("subTrack", { length: 48 }),
+  /** 参与方：CMO / 检测公司 / 合作方名（同一分子可挂多家并行，可空） */
+  partnerName: varchar("partnerName", { length: 160 }),
   /** 优先级：0=P0 紧急，1=P1 正常，2=P2 可缓 */
   priority: tinyint("priority").notNull().default(1),
   done: boolean("done").notNull().default(false),
@@ -242,6 +263,8 @@ export const contacts = mysqlTable("contacts", {
   id: serial("id").primaryKey(),
   /** 人脉簿 v1.3：可空 = 允许独立人脉（顾问/退休高管等无机构挂靠） */
   accountId: int("accountId"),
+  /** 支持直接挂接供应商（解决海外 CDMO/CRO 商务/财务/交付多对接人） */
+  supplierId: int("supplierId"),
   name: varchar("name", { length: 120 }).notNull(),
   title: varchar("title", { length: 120 }),
   dept: varchar("dept", { length: 120 }),
@@ -292,8 +315,9 @@ export const opportunities = mysqlTable("opportunities", {
   accountId: int("accountId").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   stage: mysqlEnum("stage", OPP_STAGES).notNull().default("identify"),
-  /** 项目金额(人民币，报价口径) */
+  /** 项目金额（配合 currency 支持 CNY/USD/EUR） */
   amountCny: decimal("amountCny", { precision: 14, scale: 2 }),
+  currency: varchar("currency", { length: 8 }).notNull().default("CNY"),
   /** 手动覆盖成交概率(留空=按阶段默认) */
   probability: tinyint("probability"),
   expectedClose: varchar("expectedClose", { length: 10 }),
@@ -308,6 +332,10 @@ export const opportunities = mysqlTable("opportunities", {
   contractSigned: boolean("contractSigned").notNull().default(false),
   nextAction: varchar("nextAction", { length: 500 }),
   nextActionDue: varchar("nextActionDue", { length: 10 }),
+  /** 球在谁脚下：none / me / them / internal */
+  waitingOn: varchar("waitingOn", { length: 16 }),
+  waitingWho: varchar("waitingWho", { length: 120 }),
+  waitingSince: varchar("waitingSince", { length: 10 }),
   lastActivityAt: timestamp("lastActivityAt"),
   lostReason: varchar("lostReason", { length: 255 }),
   wonAt: varchar("wonAt", { length: 10 }),
@@ -340,16 +368,24 @@ export const activities = mysqlTable("activities", {
 export type CrmActivity = typeof activities.$inferSelect;
 
 /** 寄样/测试闭环（合成生物成交硬关卡） */
-export const SAMPLE_STATUS = ["requested", "sent", "testing", "passed", "failed", "retest"] as const;
+export const SAMPLE_STATUS = ["requested", "sent", "in_transit", "delivered", "testing", "passed", "failed", "retest"] as const;
 export const samples = mysqlTable("samples", {
   id: serial("id").primaryKey(),
   opportunityId: int("opportunityId"),
   accountId: int("accountId"),
+  supplierId: int("supplierId"),
+  /** outbound_client 寄给客户 / outbound_vendor 发给外包CDMO / inbound 采购寄入 */
+  direction: varchar("direction", { length: 24 }).notNull().default("outbound_client"),
+  /** 关联分子：bLF / hOPN / BLG（可空） */
+  molecule: varchar("molecule", { length: 24 }),
   title: varchar("title", { length: 255 }).notNull(),
   qtySpec: varchar("qtySpec", { length: 120 }),
+  tempRequirement: varchar("tempRequirement", { length: 32 }),
+  customsStatus: varchar("customsStatus", { length: 64 }),
+  hasCoa: boolean("hasCoa"),
   sentAt: varchar("sentAt", { length: 10 }),
   tracking: varchar("tracking", { length: 120 }),
-  status: mysqlEnum("status", SAMPLE_STATUS).notNull().default("requested"),
+  status: varchar("status", { length: 24 }).notNull().default("requested"),
   feedback: text("feedback"),
   followUpAt: varchar("followUpAt", { length: 10 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -374,12 +410,20 @@ export const suppliers = mysqlTable("suppliers", {
   /** gene_synthesis/primer/sequencing/reagent/consumable/equipment/cdmo/logistics/other */
   category: varchar("category", { length: 32 }),
   contactName: varchar("contactName", { length: 120 }),
+  contactEmail: varchar("contactEmail", { length: 255 }),
   contactPhone: varchar("contactPhone", { length: 60 }),
   contactWechat: varchar("contactWechat", { length: 120 }),
   /** 地区（国家 / 城市） */
   location: varchar("location", { length: 255 }),
-  /** 合同/项目金额（人民币），推进卡与汇总用它 */
+  /** 合同/项目金额（配合 currency 支持 CNY/USD/EUR） */
   amountCny: decimal("amountCny", { precision: 14, scale: 2 }),
+  currency: varchar("currency", { length: 8 }).notNull().default("CNY"),
+  nextAction: varchar("nextAction", { length: 500 }),
+  nextActionDue: varchar("nextActionDue", { length: 10 }),
+  lastActivityAt: timestamp("lastActivityAt"),
+  waitingOn: varchar("waitingOn", { length: 16 }),
+  waitingWho: varchar("waitingWho", { length: 120 }),
+  waitingSince: varchar("waitingSince", { length: 10 }),
   /** 合同/项目开始日期 */
   startDate: varchar("startDate", { length: 10 }),
   /** 预计/实际结束日期 */
@@ -460,6 +504,7 @@ export const rfqs = mysqlTable("rfqs", {
   item: varchar("item", { length: 255 }).notNull(),
   qty: varchar("qty", { length: 120 }),
   priceCny: decimal("priceCny", { precision: 12, scale: 2 }),
+  currency: varchar("currency", { length: 8 }).notNull().default("CNY"),
   deliveryDays: int("deliveryDays"),
   validUntil: varchar("validUntil", { length: 10 }),
   status: mysqlEnum("status", RFQ_STATUS).notNull().default("asking"),
@@ -488,13 +533,17 @@ export const DOC_KINDS = [
 ] as const;
 export const docs = mysqlTable("docs", {
   id: serial("id").primaryKey(),
-  /** account|opportunity|sample|supplier|rfq */
+  /** account|opportunity|sample|supplier|rfq|compliance */
   subjectType: varchar("subjectType", { length: 24 }).notNull(),
   subjectId: int("subjectId").notNull(),
   kind: varchar("kind", { length: 24 }),
   title: varchar("title", { length: 255 }).notNull(),
   url: varchar("url", { length: 1000 }),
   version: int("version").notNull().default(1),
+  signStatus: varchar("signStatus", { length: 24 }),
+  signedAt: varchar("signedAt", { length: 10 }),
+  expiresAt: varchar("expiresAt", { length: 10 }),
+  threadUrl: varchar("threadUrl", { length: 1000 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 export type Doc = typeof docs.$inferSelect;
@@ -575,3 +624,87 @@ export const followups = mysqlTable("followups", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 export type Followup = typeof followups.$inferSelect;
+
+
+/** 合同/项目付款与开票节点（支持多币种，挂接 supplier / opportunity / account） */
+export const paymentMilestones = mysqlTable("payment_milestones", {
+  id: serial("id").primaryKey(),
+  subjectType: varchar("subjectType", { length: 24 }).notNull(),
+  subjectId: int("subjectId").notNull(),
+  title: varchar("title", { length: 200 }).notNull(),
+  amount: decimal("amount", { precision: 14, scale: 2 }),
+  currency: varchar("currency", { length: 8 }).notNull().default("CNY"),
+  dueCondition: varchar("dueCondition", { length: 255 }),
+  dueDate: varchar("dueDate", { length: 10 }),
+  /** none 未开票 / received 已收票 / issued 已开票 */
+  invoiceStatus: varchar("invoiceStatus", { length: 24 }).notNull().default("none"),
+  /** pending 待付待收 / sent 已付待确认 / settled 已核销 */
+  paidStatus: varchar("paidStatus", { length: 24 }).notNull().default("pending"),
+  paidAt: varchar("paidAt", { length: 10 }),
+  note: varchar("note", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type PaymentMilestone = typeof paymentMilestones.$inferSelect;
+
+/** 合规、菌株授权 IP 与公司治理轻量台账 */
+export const complianceItems = mysqlTable("compliance_items", {
+  id: serial("id").primaryKey(),
+  /** regulatory 法规注册 / strain_ip 菌株授权与IP / governance 公司治理与财税 */
+  category: varchar("category", { length: 24 }).notNull().default("regulatory"),
+  /** 关联分子：bLF / hOPN / BLG（可空） */
+  molecule: varchar("molecule", { length: 24 }),
+  title: varchar("title", { length: 255 }).notNull(),
+  counterparty: varchar("counterparty", { length: 255 }),
+  /** evaluating / active / waiting / completed / restricted */
+  stage: varchar("stage", { length: 24 }).notNull().default("active"),
+  /** 关键授权边界 / 商业限制 / 交付物要点 */
+  scopeRights: text("scopeRights"),
+  dueDate: varchar("dueDate", { length: 10 }),
+  owner: varchar("owner", { length: 120 }),
+  docUrl: varchar("docUrl", { length: 1000 }),
+  memo: text("memo"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
+});
+export type ComplianceItem = typeof complianceItems.$inferSelect;
+
+/** 合规/GRAS/IP 材料准备子清单（每条专项可挂多项材料，自动算进度与逾期卡点） */
+export const complianceMaterials = mysqlTable("compliance_materials", {
+  id: serial("id").primaryKey(),
+  complianceId: int("complianceId").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  owner: varchar("owner", { length: 120 }),
+  /** todo 待准备 / in_progress 准备中 / review 审核中 / done 已齐备 / blocked 卡点 */
+  status: varchar("status", { length: 24 }).notNull().default("todo"),
+  dueDate: varchar("dueDate", { length: 10 }),
+  docUrl: varchar("docUrl", { length: 1000 }),
+  note: varchar("note", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
+});
+export type ComplianceMaterial = typeof complianceMaterials.$inferSelect;
+
+/** 研究报告与知识库台账（按 01–98 严谨编号目录 × 专题归属 × 核心分子管理） */
+export const researchReports = mysqlTable("research_reports", {
+  id: serial("id").primaryKey(),
+  title: varchar("title", { length: 300 }).notNull(),
+  /** 01_strategy | 02_platform | 03_molecules | 04_markets | 05_regulatory | 06_companies | 08_databases | 98_reference */
+  category: varchar("category", { length: 32 }).notNull().default("04_markets"),
+  /** 专题归属（用于同专题多份文件折叠归拢） */
+  topic: varchar("topic", { length: 120 }),
+  /** bLF | hOPN | BLG | CHASSIS | MULTI | GENERAL */
+  molecule: varchar("molecule", { length: 24 }),
+  /** internal 内部原创 | external 外部行研 | paper_patent 文献/法规原卷 */
+  sourceType: varchar("sourceType", { length: 24 }).notNull().default("internal"),
+  /** planned 计划撰写 | writing 撰写中 | final 已定稿 | archived 历史旧版 */
+  status: varchar("status", { length: 24 }).notNull().default("final"),
+  reportDate: varchar("reportDate", { length: 10 }),
+  author: varchar("author", { length: 120 }),
+  summary: text("summary"),
+  tags: varchar("tags", { length: 500 }),
+  driveUrl: varchar("driveUrl", { length: 1000 }),
+  localPath: varchar("localPath", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
+});
+export type ResearchReport = typeof researchReports.$inferSelect;

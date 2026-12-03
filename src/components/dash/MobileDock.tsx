@@ -36,17 +36,23 @@ export function MobileDock({
             type="button"
             className={`nx-item${activeHomeView === "tasks" ? " is-active" : ""}`}
             onClick={() => onSelectHomeView("tasks")}
-            aria-label={t("Tasks", "任务")}
+            aria-label={t("This Week", "本周推进")}
           >
             <span className="nx-item-ico"><CalendarCheck2 size={15} strokeWidth={2.2} /></span>
-            <span className="nx-item-lbl">{t("Tasks", "任务")}</span>
+            <span className="nx-item-lbl">{t("Week", "本周")}</span>
           </button>
         </>
       ) : (
-        <Link to="/" className={`nx-item${isHome ? " is-active" : ""}`} aria-label={t("Board", "看板")}>
-          <span className="nx-item-ico"><LayoutGrid size={15} strokeWidth={2.2} /></span>
-          <span className="nx-item-lbl">{t("Board", "看板")}</span>
-        </Link>
+        <>
+          <Link to="/" className={`nx-item${isHome ? " is-active" : ""}`} aria-label={t("Overview", "总览")}>
+            <span className="nx-item-ico"><LayoutGrid size={15} strokeWidth={2.2} /></span>
+            <span className="nx-item-lbl">{t("Overview", "总览")}</span>
+          </Link>
+          <Link to="/?view=tasks" className="nx-item" aria-label={t("This Week", "本周推进")}>
+            <span className="nx-item-ico"><CalendarCheck2 size={15} strokeWidth={2.2} /></span>
+            <span className="nx-item-lbl">{t("Week", "本周")}</span>
+          </Link>
+        </>
       )}
       <Link to="/crm" className={`nx-item${isCrm ? " is-active" : ""}`} aria-label="CRM">
         <span className="nx-item-ico"><UsersRound size={15} strokeWidth={2.2} /></span>

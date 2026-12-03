@@ -6,9 +6,10 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { env } from "./lib/env";
-import { loginWithGoogle, signSessionToken } from "./google-auth";
+import { loginWithGoogle, signSessionToken, upsertGoogleUser } from "./google-auth";
 import { loginWithPassword } from "./password-auth";
 import { getSessionCookieOptions } from "./lib/cookies";
+import { ensureV4Schema } from "./lib/schemaUpgrade";
 import { Session } from "@contracts/constants";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
@@ -16,6 +17,9 @@ const app = new Hono<{ Bindings: HttpBindings }>();
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 
 app.use("/api/*", async (c, next) => {
+  if (c.req.path !== "/api/health") {
+    await ensureV4Schema();
+  }
   await next();
   c.header("Cache-Control", "private, no-store");
 });
@@ -84,6 +88,7 @@ app.post("/api/auth/dev-login", async (c) => {
     return c.json({ error: "Not Found" }, 404);
   }
   const email = env.adminEmail || "dev@local";
+  await upsertGoogleUser({ email, name: "本地预览" });
   const token = await signSessionToken({ email, name: "本地预览" });
   const opts = getSessionCookieOptions(c.req.raw.headers);
   setCookie(c, Session.cookieName, token, { ...opts, maxAge: Session.maxAgeMs / 1000 });
@@ -102,6 +107,10 @@ app.use("/api/trpc/*", async (c) => {
 // Google Sheets 双向同步（Apps Script → 本服务，Bearer 令牌鉴权）
 const { registerSyncApi } = await import("./sync");
 registerSyncApi(app);
+
+// WorkBoard Assistant · Slack 1v1 机器人私信双向对话 + 云端定时简报
+const { registerSlackBot } = await import("./slackBot");
+registerSlackBot(app);
 
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 

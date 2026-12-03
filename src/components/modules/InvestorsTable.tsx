@@ -1,9 +1,11 @@
 import * as React from "react";
+import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { trpc } from "@/providers/trpc";
 import { DataTable, type Column, type ColumnOption } from "@/components/table/DataTable";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from "@/components/ui/drawer";
 import { FollowupSection } from "@/components/modules/FollowupsPage";
+import { NewInvestorButton } from "@/components/modules/CrmQuickCreate";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { STAGE_FLOW, STAGE_LABELS, STAGE_LABELS_EN, dual, stageIndex } from "@contracts/crm";
@@ -209,15 +211,40 @@ function EnumCell({
 /* ------------------------------------------------------------------ */
 
 export function InvestorsTable({ isAdmin }: { isAdmin: boolean }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const stageFilter = (searchParams.get("stage") ?? "").trim();
   const qc = useQueryClient();
+  const utils = trpc.useUtils();
   const { data, isLoading, refetch } = trpc.crm.investor.list.useQuery();
   const [open, setOpen] = React.useState<InvestorRow | null>(null);
 
   const update = trpc.crm.investor.update.useMutation({
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm", "investor", "list"] }),
+    onSuccess: () => {
+      void utils.crm.investor.list.invalidate();
+      void utils.ai.briefing.invalidate();
+    },
   });
 
   const rows: InvestorRow[] = data ?? [];
+  const filteredRows = React.useMemo(() => {
+    if (!stageFilter) return rows;
+    if (stageFilter === "active") return rows.filter((r) => ["contacted", "deck", "pitched", "dd", "ts", "closing"].includes(r.stage));
+    if (stageFilter === "late") return rows.filter((r) => ["dd", "ts", "closing"].includes(r.stage));
+    if (stageFilter === "early") return rows.filter((r) => ["contacted", "deck", "pitched"].includes(r.stage));
+    return rows.filter((r) => r.stage === stageFilter);
+  }, [rows, stageFilter]);
+
+  const stageFilterLabel =
+    stageFilter === "active" ? "活跃推进中（接触 / 路演 / 尽调 / TS）" :
+    stageFilter === "late" ? "尽调 / TS / 交割" :
+    stageFilter === "early" ? "早期接触 / 路演" :
+    stageFilter ? (STAGE_LABELS.investor[stageFilter] ?? stageFilter) : "";
+
+  const clearStageFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("stage");
+    setSearchParams(next, { replace: true });
+  };
 
   /** 抽屉始终取最新一行，行内编辑后详情不残留旧值 */
   const opened = React.useMemo(
@@ -357,15 +384,24 @@ export function InvestorsTable({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <>
+      {stageFilter && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 14px", marginBottom: 10, borderRadius: 12, background: "#EEF2FF", border: "1px solid #C7D2FE", fontSize: 12.5, color: "#3730A3" }}>
+          <span>当前筛选：<b>{stageFilterLabel}</b>（共 {filteredRows.length} 家 / 总库 {rows.length} 家）</span>
+          <button type="button" className="nbtn" style={{ padding: "3px 10px", fontSize: 12 }} onClick={clearStageFilter}>
+            清除筛选 ×
+          </button>
+        </div>
+      )}
       <DataTable<InvestorRow>
         columns={columns}
-        rows={rows}
+        rows={filteredRows}
         loading={isLoading}
         rowKey={(r) => r.id}
         storageKey="investors"
         exportName="投资人"
         emptyTitle="还没有投资人/基金记录"
-        emptyHint="数据来自融资表，可在此维护对接人与推进状态"
+        emptyHint="点击「＋ 新建投资人」维护对接人与推进状态"
+        toolbarExtra={<NewInvestorButton onCreated={() => { void refetch(); void qc.invalidateQueries(); }} />}
         onRowClick={(r) => setOpen(r)}
         onRefresh={() => void refetch()}
         onCellEdit={
@@ -381,7 +417,10 @@ export function InvestorsTable({ isAdmin }: { isAdmin: boolean }) {
       <Drawer open={!!opened} onOpenChange={(v) => !v && setOpen(null)}>
         <DrawerContent className="max-h-[85vh]">
           <DrawerHeader>
-            <DrawerTitle>{opened?.name}</DrawerTitle>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <DrawerTitle>{opened?.name}</DrawerTitle>
+              <button className="nicon" onClick={() => setOpen(null)} aria-label="关闭">×</button>
+            </div>
             <DrawerDescription>
               {opened && (
                 <>

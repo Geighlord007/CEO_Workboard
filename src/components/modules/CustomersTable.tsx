@@ -21,6 +21,8 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { FollowupSection } from "@/components/modules/FollowupsPage";
+import { NewCustomerButton } from "@/components/modules/CrmQuickCreate";
+import { DocsSection } from "@/components/modules/EntitySubSections";
 import { Badge } from "@/components/ui/badge";
 import {
   REL_TYPE_META,
@@ -138,12 +140,23 @@ function whatTheyDo(r: AccountRow): string {
 
 export function CustomersTable({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
+  const utils = trpc.useUtils();
   const { data, isLoading } = trpc.crm.account.list.useQuery();
   const { data: contactData } = trpc.crm.contact.list.useQuery();
   const [open, setOpen] = React.useState<AccountRow | null>(null);
+  const [confirmDel, setConfirmDel] = React.useState(false);
 
-  const update = trpc.crm.account.update.useMutation({
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm", "account", "list"] }),
+  const invalidateAcc = () => {
+    void utils.crm.account.list.invalidate();
+    void utils.ai.briefing.invalidate();
+  };
+  const update = trpc.crm.account.update.useMutation({ onSuccess: invalidateAcc });
+  const remove = trpc.crm.account.remove.useMutation({
+    onSuccess: () => {
+      invalidateAcc();
+      setConfirmDel(false);
+      setOpen(null);
+    },
   });
 
   const rows = data ?? [];
@@ -408,16 +421,33 @@ export function CustomersTable({ isAdmin }: { isAdmin: boolean }) {
         storageKey="accounts"
         exportName="客户-合作方"
         emptyTitle="还没有客户/合作方"
-        emptyHint="从「客户卡」页新建，或导入旧数据"
+        emptyHint="点击「＋ 新建客户」添加第一家客户或合作方"
+        toolbarExtra={isAdmin ? <NewCustomerButton onCreated={() => void qc.invalidateQueries()} /> : undefined}
         onRowClick={(r) => setOpen(r)}
         onCellEdit={isAdmin ? save : undefined}
         initialSort={{ key: "name", dir: "asc" }}
       />
 
-      <Drawer open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
+      <Drawer open={!!open} onOpenChange={(v) => { if (!v) { setOpen(null); setConfirmDel(false); } }}>
         <DrawerContent className="max-h-[85vh]">
           <DrawerHeader>
-            <DrawerTitle>{current?.name}</DrawerTitle>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <DrawerTitle>{current?.name}</DrawerTitle>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {isAdmin && current && (
+                  confirmDel ? (
+                    <button className="nbtn" style={{ color: "#D64545", borderColor: "#F3C4C4", fontSize: 12 }} onClick={() => remove.mutate({ id: current.id })} disabled={remove.isPending}>
+                      确认删除
+                    </button>
+                  ) : (
+                    <button className="nbtn" style={{ color: "#D64545", fontSize: 12 }} onClick={() => setConfirmDel(true)}>
+                      删除客户
+                    </button>
+                  )
+                )}
+                <button className="nicon" onClick={() => { setOpen(null); setConfirmDel(false); }} aria-label="关闭">×</button>
+              </div>
+            </div>
             <DrawerDescription>
               {current && (
                 <>
@@ -430,6 +460,7 @@ export function CustomersTable({ isAdmin }: { isAdmin: boolean }) {
           {current && <AccountDetail account={current} />}
           {current && (
             <div className="px-4 pb-6">
+              <DocsSection subjectType="account" subjectId={current.id} isAdmin={isAdmin} />
               <FollowupSection
                 entityType="account"
                 entityId={current.id}

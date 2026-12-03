@@ -37,7 +37,14 @@ const FIELD_LABELS: Record<string, string> = {
   totalFundingUsd: '累计融资(USD)', lastFundingType: '最近轮次', lastFundingDate: '最近融资日',
   ipoStatus: '上市状态', acquiredBy: '被收购', cbUrl: 'CB链接', industries: '行业', domain: '官网',
   description: '简介', enzymeTag: '酶企标签', probability: '概率', expectedClose: '预计成交',
-  nextActionDue: '下一步到期', lostReason: '输单原因',
+  nextActionDue: '下一步到期', lostReason: '输单原因', currency: '币种', waitingOn: '卡点状态',
+  waitingWho: '等待方', waitingSince: '等待起始', supplierId: '供应商ID', direction: '流向',
+  tempRequirement: '温控要求', customsStatus: '报关状态', hasCoa: '含COA', signStatus: '签署状态',
+  signedAt: '签署日期', expiresAt: '到期日期', threadUrl: '邮件链接', subjectType: '关联类型',
+  subjectId: '关联ID', amount: '金额', dueCondition: '付款条件', dueDate: '到期日',
+  invoiceStatus: '开票状态', paidStatus: '结算状态', paidAt: '付款日期', counterparty: '对手方',
+  scopeRights: '授权边界/要点', owner: '负责人', docUrl: '文档链接', complianceId: '合规专项ID', status: '状态', note: '备注',
+  molecule: '分子管线', subTrack: '子分类',
 };
 /** 默认隐藏的内部字段 */
 const INTERNAL_FIELDS = new Set([
@@ -82,7 +89,16 @@ export default function DataPage() {
           filterable: isEnum || c.type === "varchar",
           hiddenByDefault: INTERNAL_FIELDS.has(c.field),
           options: isEnum ? c.enumValues!.map((v) => ({ value: v, zh: v })) : undefined,
-          value: (r: Row) => r[c.field],
+          value: (r: Row) => {
+            const raw = r[c.field];
+            if (c.type === "datetime" && raw) {
+              const dt = new Date(String(raw));
+              if (!Number.isNaN(dt.getTime())) {
+                return dt.toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+              }
+            }
+            return raw;
+          },
         } satisfies Column<Row>;
       }),
     [columns],
@@ -173,7 +189,11 @@ export default function DataPage() {
           ))}
         </nav>
 
-        {!colsQ.data ? (
+        {colsQ.isError ? (
+          <div className="ncard" style={{ padding: 20, color: "#D64545", fontSize: 13 }}>
+            {t("Failed to load table: ", "加载数据表失败：")}{colsQ.error.message}
+          </div>
+        ) : !colsQ.data ? (
           <div className="nlabel" style={{ padding: 24 }}>{t("Loading", "加载中")}<span className="n-blink">●</span></div>
         ) : (
           <DataTable<Row>

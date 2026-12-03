@@ -134,8 +134,7 @@ export async function recordUnifiedFollowup(tx: DbLike, input: UnifiedFollowupIn
   if (input.createTask) {
     const due = input.nextActionAt ?? addDays(new Date(), 3).toISOString().slice(0, 10);
     const mon = mondayOf(new Date(due + "T00:00:00"));
-    const track =
-      input.entityType === "supplier" ? "supplier" : input.entityType === "investor" ? "ceo" : "bd";
+    const track = input.entityType === "supplier" ? "process_dev" : "commercial";
     await tx.insert(tasks).values({
       title: (input.taskTitle || `跟进：${input.title}`).slice(0, 500),
       track,

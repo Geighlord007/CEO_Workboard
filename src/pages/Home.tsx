@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { LangToggle } from "@/components/LocaleControls";
@@ -13,11 +13,16 @@ import {
   InvestorDonutCard,
   StageActivityBarCard,
 } from "@/components/dash/OverviewCharts";
-import { OverviewTablesCard, type OverviewTab } from "@/components/dash/OverviewTablesCard";
+import { OverviewActionHub, type ActionHubTab } from "@/components/dash/OverviewActionHub";
+import { OverviewBoardGrid, type OverviewCardDef } from "@/components/dash/OverviewBoardGrid";
+import {
+  WorkstreamChartCard,
+  MoleculePipelineCard,
+  SupplierMixChartCard,
+} from "@/components/dash/OverviewMoreCharts";
 import { TasksCard } from "@/components/dash/TasksCard";
 import { RisksCard } from "@/components/dash/RisksCard";
 import { CalendarCard } from "@/components/dash/CalendarCard";
-import { ScheduleCard } from "@/components/dash/ScheduleCard";
 import { MilestonesCard } from "@/components/dash/MilestonesCard";
 import { NotesCard } from "@/components/dash/NotesCard";
 import { LinksCard } from "@/components/dash/LinksCard";
@@ -90,8 +95,16 @@ export default function Home() {
   useTheme();
   const { t } = useLocale();
 
-  const [view, setView] = useState<HomeView>("overview");
-  const [tableTab, setTableTab] = useState<OverviewTab>("opps");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [view, setView] = useState<HomeView>(() => (searchParams.get("view") === "tasks" ? "tasks" : "overview"));
+  useEffect(() => {
+    const v = searchParams.get("view");
+    if (v === "tasks") {
+      setView("tasks");
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+  const [hubTab, setHubTab] = useState<ActionHubTab>("alerts");
   const [aiOpen, setAiOpen] = useState(false);
   const [aiDraft, setAiDraft] = useState("");
 
@@ -131,7 +144,7 @@ export default function Home() {
   };
 
   const jumpAlerts = () => {
-    setTableTab("alerts");
+    setHubTab("alerts");
     document.getElementById("overview-tables")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const navBtn = (active: boolean): React.CSSProperties => ({
@@ -148,6 +161,34 @@ export default function Home() {
     alignItems: "center",
     transition: "all 0.15s ease",
   });
+
+  const overviewCards: OverviewCardDef[] = [
+    { id: "pipeline", title: "商业管道与资金推进", defaultSpan: 7, minSpan: 5, render: () => <PipelineHeroCard onJumpAlerts={jumpAlerts} onOpenAi={openAiWith} /> },
+    { id: "execution", title: "本周执行与趋势", defaultSpan: 5, minSpan: 4, render: () => <ExecutionSparklineCard onOpenTasks={() => setView("tasks")} /> },
+    { id: "workstream", title: "六大主线状态", defaultSpan: 5, minSpan: 4, render: () => <WorkstreamChartCard onOpenTasks={() => setView("tasks")} /> },
+    { id: "molecule", title: "核心分子管线矩阵", defaultSpan: 7, minSpan: 5, render: () => <MoleculePipelineCard /> },
+    { id: "investors", title: "融资推进结构", defaultSpan: 4, minSpan: 4, render: () => <InvestorDonutCard /> },
+    { id: "suppliers", title: "供应链结构", defaultSpan: 4, minSpan: 4, render: () => <SupplierMixChartCard /> },
+    { id: "stages", title: "商机阶段分布", defaultSpan: 4, minSpan: 4, render: () => <StageActivityBarCard /> },
+    {
+      id: "action_hub",
+      title: "今日行动中心",
+      defaultSpan: 12,
+      minSpan: 6,
+      render: () => <OverviewActionHub isAdmin={isAdmin} activeTab={hubTab} onTabChange={setHubTab} onOpenAi={openAiWith} />,
+    },
+    {
+      id: "links",
+      title: "快捷链接",
+      defaultSpan: 12,
+      minSpan: 4,
+      render: () => (
+        <PanelCard title={t("Quick Links", "快捷链接")} badge={t("Shortcuts", "常用工作入口")}>
+          <LinksCard compact={false} />
+        </PanelCard>
+      ),
+    },
+  ];
 
   return (
     <TooltipProvider>
@@ -195,16 +236,11 @@ export default function Home() {
                 {t("Overview", "总览")}
               </button>
               <button style={navBtn(view === "tasks")} onClick={() => setView("tasks")}>
-                {t("Tasks & Schedule", "任务与日程")}
+                {t("This Week", "本周推进")}
               </button>
               <Link to="/crm" style={navBtn(false)}>
                 CRM
               </Link>
-              {isAdmin && (
-                <Link to="/data" style={navBtn(false)}>
-                  {t("Data", "数据")}
-                </Link>
-              )}
             </nav>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -224,6 +260,16 @@ export default function Home() {
               >
                 ✦ {t("Ask DB", "问底账")} <span style={{ opacity: 0.7, fontSize: 11, marginLeft: 4 }}>⌘K</span>
               </button>
+              {isAdmin && (
+                <Link
+                  to="/data"
+                  className="wb-desktop-only"
+                  title={t("Admin Data Maintenance", "管理员数据维护（批量导入导出）")}
+                  style={{ fontSize: 11.5, color: "#9CA3AF", textDecoration: "none", padding: "0 4px" }}
+                >
+                  {t("Admin", "维护")}
+                </Link>
+              )}
               <span className="wb-desktop-only" style={{ fontSize: 12, color: "var(--n-muted)", padding: "0 4px" }}>
                 {user.name ?? (isAdmin ? t("Admin", "总助") : "CEO")}
               </span>
@@ -235,34 +281,11 @@ export default function Home() {
         </header>
         <main className="wb-main">
           {view === "overview" ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div className="wb-grid-r1">
-                <PipelineHeroCard onJumpAlerts={jumpAlerts} onOpenAi={openAiWith} />
-                <ExecutionSparklineCard onOpenTasks={() => setView("tasks")} />
-              </div>
-
-              <div className="wb-grid-r2">
-                <InvestorDonutCard />
-                <StageActivityBarCard />
-              </div>
-
-              <div id="overview-tables">
-                <OverviewTablesCard
-                  isAdmin={isAdmin}
-                  activeTab={tableTab}
-                  onTabChange={setTableTab}
-                  onOpenAi={openAiWith}
-                />
-              </div>
-
-              <PanelCard title={t("Quick Links", "快捷链接")} badge={t("Shortcuts", "常用工作入口")}>
-                <LinksCard compact={false} />
-              </PanelCard>
-            </div>
+            <OverviewBoardGrid cards={overviewCards} />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
               <div className="wb-grid-t1">
-                <PanelCard title={t("Weekly Tasks", "本周与下周任务")} badge={t("4 Tracks", "四条业务线")}>
+                <PanelCard title={t("Weekly Tasks", "本周与下周任务")} badge={t("6 Tracks + Admin", "6 大主线 + 行政")}>
                   <TasksCard compact={false} />
                 </PanelCard>
                 <PanelCard title={t("Risks & Blockers", "红灯风险与阻塞")} badge={t("Needs Action", "需协同处理")}>
@@ -271,31 +294,30 @@ export default function Home() {
               </div>
 
               <div className="wb-grid-t2">
-                <PanelCard title={t("Calendar", "月历视图")}>
+                <PanelCard title={t("Deadlines Calendar", "任务与合同截止日")} badge={t("Google Cal for Meetings", "会议见 Google 日历")}>
                   <CalendarCard compact={false} isAdmin={isAdmin} />
                 </PanelCard>
-                <PanelCard title={t("Today & Week Matrix", "今日日程与周矩阵")}>
-                  <ScheduleCard compact={false} />
-                </PanelCard>
+                <MilestonesCard />
               </div>
 
-              <div className="wb-grid-t1">
-                <MilestonesCard />
-                <PanelCard title={t("Quick Notes", "随手便签")}>
-                  <NotesCard />
-                </PanelCard>
-              </div>
+              <PanelCard title={t("Quick Notes", "随手便签")}>
+                <NotesCard />
+              </PanelCard>
             </div>
           )}
         </main>
 
         <style>{`
           .wb-grid-r1 { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; }
-          .wb-grid-r2 { display: grid; grid-template-columns: 1fr 1.6fr; gap: 20px; }
+          .wb-grid-r2 { display: grid; grid-template-columns: 1fr 1.55fr; gap: 20px; }
+          .wb-grid-r4 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
           .wb-grid-t1 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 20px; }
-          .wb-grid-t2 { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
+          .wb-grid-t2 { display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px; }
+          @media (max-width: 1180px) {
+            .wb-grid-r4 { grid-template-columns: 1fr 1fr; }
+          }
           @media (max-width: 1020px) {
-            .wb-grid-r1, .wb-grid-r2, .wb-grid-t1, .wb-grid-t2 { grid-template-columns: 1fr; }
+            .wb-grid-r1, .wb-grid-r2, .wb-grid-r4, .wb-grid-t1, .wb-grid-t2 { grid-template-columns: 1fr; }
           }
         `}</style>
 

@@ -6,7 +6,7 @@ import * as relations from "@db/relations";
 
 const fullSchema = { ...schema, ...relations };
 
-function buildPoolOptions(): mysql.PoolOptions {
+export function buildPoolOptions(): mysql.PoolOptions {
   const poolSize = Number(process.env.DB_POOL_SIZE || 5);
   const base: mysql.PoolOptions = {
     enableKeepAlive: true,

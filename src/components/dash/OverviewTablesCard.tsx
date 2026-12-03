@@ -4,7 +4,7 @@ import { todayStr } from "@/lib/dates";
 import { OPP_STAGE_ORDER } from "@/components/crm/crmMeta";
 import { fmtCurrency, oppStageLabel, relStageLabel, supCatLabel, useLocale } from "@/hooks/useLocale";
 import { CMD_INVESTOR_STAGES } from "@contracts/commands";
-import { STAGE_FLOW, isArchivedStage } from "@contracts/crm";
+import { STAGE_FLOW, WAITING_ON_META, formatAmount, isArchivedStage, type WaitingOn } from "@contracts/crm";
 import { OverviewAlertsTab } from "./OverviewAlertsTab";
 
 export type OverviewTab = "opps" | "investors" | "suppliers" | "followups" | "alerts";
@@ -88,7 +88,15 @@ export function OverviewTablesCard({
   const supCategories = useMemo(() => Array.from(new Set((suppliers ?? []).map((s) => s.category).filter(Boolean) as string[])).sort(), [suppliers]);
   const activeSupCount = useMemo(() => sortedSuppliers.filter((s) => !isArchivedStage("supplier", s.stage)).length, [sortedSuppliers]);
 
-  const alertCount = (briefing?.overdueTasks.length ?? 0) + (briefing?.staleOpportunities.length ?? 0) + (briefing?.pendingSamples.length ?? 0) + (briefing?.openRisks.length ?? 0);
+  const alertCount =
+    (briefing?.overdueTasks.length ?? 0) +
+    (briefing?.staleOpportunities.length ?? 0) +
+    (briefing?.staleSuppliers?.length ?? 0) +
+    (briefing?.pendingPayments?.length ?? 0) +
+    (briefing?.upcomingCompliance?.length ?? 0) +
+    (briefing?.staleDocs?.length ?? 0) +
+    (briefing?.pendingSamples.length ?? 0) +
+    (briefing?.openRisks.length ?? 0);
   const q = search.trim().toLowerCase();
   const posOpp = (s: string) => Math.max(0, OPP_STAGE_ORDER.indexOf(s as (typeof OPP_STAGE_ORDER)[number]));
   const stepOpp = (o: { id: number; stage: string }, dir: -1 | 1) => {
@@ -174,12 +182,19 @@ export function OverviewTablesCard({
                   return (
                     <tbody key={o.id}>
                       <tr style={{ borderBottom: "1px solid #F1F2F4", fontSize: 13 }}>
-                        <td style={{ padding: "12px 14px", fontWeight: 500 }}>{accName.get(o.accountId) ?? `#${o.accountId}`} · <span style={{ color: "#6F767E", fontWeight: 400 }}>{o.title}</span></td>
+                        <td style={{ padding: "12px 14px", fontWeight: 500 }}>
+                          {accName.get(o.accountId) ?? `#${o.accountId}`} · <span style={{ color: "#6F767E", fontWeight: 400 }}>{o.title}</span>
+                          {o.waitingOn && o.waitingOn !== "none" && WAITING_ON_META[o.waitingOn as WaitingOn] && (
+                            <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: o.waitingOn === "me" ? "#FDECEC" : "#EEF2FF", color: WAITING_ON_META[o.waitingOn as WaitingOn].color }}>
+                              {WAITING_ON_META[o.waitingOn as WaitingOn].zh}{o.waitingWho ? `·${o.waitingWho}` : ""}
+                            </span>
+                          )}
+                        </td>
                         <td style={{ padding: "12px 14px", minWidth: 150 }}>
                           <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 999, background: "#F5F6F8", fontWeight: 500 }}>{oppStageLabel(o.stage, locale)} {idx + 1}/{OPP_STAGE_ORDER.length}</span>
                           <div style={{ height: 3, borderRadius: 999, background: "#EEF0F3", marginTop: 6, width: 120 }}><div style={{ height: "100%", width: `${pct}%`, background: "#1F2128", borderRadius: 999 }} /></div>
                         </td>
-                        <td className="font-dot" style={{ padding: "12px 14px" }}>{o.amountCny ? fmtCurrency(Number(o.amountCny), locale) : "—"}</td>
+                        <td className="font-dot" style={{ padding: "12px 14px" }}>{formatAmount(o.amountCny, o.currency)}</td>
                         <td style={{ padding: "12px 14px", color: "#6F767E", fontSize: 12 }}>{o.nextAction ?? o.nextActionDue ?? "—"}</td>
                         <td style={{ padding: "12px 14px", textAlign: "right", whiteSpace: "nowrap" }}>
                           <button className="nicon" title={t("Previous stage", "回退上一步")} onClick={() => stepOpp(o, -1)}>◀</button>
@@ -336,12 +351,19 @@ export function OverviewTablesCard({
                   return (
                     <tbody key={s.id}>
                       <tr style={{ borderBottom: "1px solid #F1F2F4", fontSize: 13, opacity: arch ? 0.55 : 1 }}>
-                        <td style={{ padding: "12px 14px", fontWeight: 500 }}>{s.name}</td>
+                        <td style={{ padding: "12px 14px", fontWeight: 500 }}>
+                          {s.name}
+                          {s.waitingOn && s.waitingOn !== "none" && WAITING_ON_META[s.waitingOn as WaitingOn] && (
+                            <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: s.waitingOn === "me" ? "#FDECEC" : "#EEF2FF", color: WAITING_ON_META[s.waitingOn as WaitingOn].color }}>
+                              {WAITING_ON_META[s.waitingOn as WaitingOn].zh}{s.waitingWho ? `·${s.waitingWho}` : ""}
+                            </span>
+                          )}
+                        </td>
                         <td style={{ padding: "12px 14px", color: "#6F767E", fontSize: 12 }}>{s.category ? supCatLabel(s.category, locale) : "—"}</td>
                         <td style={{ padding: "12px 14px" }}>
                           <span style={{ fontSize: 11, padding: "2px 9px", borderRadius: 999, background: s.stage === "terminated" ? "#FDECEC" : s.stage === "completed" ? "#E7F7EF" : "#F5F6F8", color: s.stage === "terminated" ? "#D64545" : s.stage === "completed" ? "#138A53" : "#1F2128" }}>{relStageLabel("supplier", s.stage, locale)}</span>
                         </td>
-                        <td className="font-dot" style={{ padding: "12px 14px" }}>{s.amountCny ? fmtCurrency(Number(s.amountCny), locale) : "—"}</td>
+                        <td className="font-dot" style={{ padding: "12px 14px" }}>{formatAmount(s.amountCny, s.currency)}</td>
                         <td style={{ padding: "12px 14px", textAlign: "right", whiteSpace: "nowrap" }}>
                           {!arch && idx > 0 && <button className="nicon" title={t("Previous stage", "回退")} onClick={() => stepSup(s, -1)}>◀</button>}
                           {!arch && idx >= 0 && idx < supplierFlow.stages.length - 1 && <button className="nicon" title={t("Next stage", "推进")} onClick={() => stepSup(s, 1)}>▶</button>}

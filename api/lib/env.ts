@@ -46,4 +46,15 @@ export const env = {
 
   /** Google Sheets 双向同步专用令牌（Apps Script 用 Bearer 调 /api/sync/*） */
   syncToken: process.env.SYNC_TOKEN ?? "",
+
+  /** 公开访问地址（可选，用于在 Slack 云端简报中附带看板直达链接） */
+  publicUrl: (process.env.PUBLIC_APP_URL ?? "").trim().replace(/\/+$/, ""),
+
+  /** WorkBoard Assistant Slack 1v1 机器人私信配置（可选，全部由环境变量注入） */
+  slack: {
+    botToken: process.env.SLACK_BOT_TOKEN ?? "",
+    signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
+    allowedUserId: (process.env.SLACK_ALLOWED_USER_ID ?? "").trim(),
+    cronSecret: process.env.CRON_SECRET ?? "",
+  },
 };

@@ -5,6 +5,7 @@
  * - 枚举统一「中文 (English)」显示；金额右对齐、空值显示 —
  */
 import * as React from "react";
+import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { trpc } from "@/providers/trpc";
@@ -17,7 +18,18 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
-import { OPP_STAGE_META, dual } from "@contracts/crm";
+import {
+  CURRENCIES,
+  OPP_STAGE_META,
+  WAITING_ON_META,
+  WAITING_ON_VALUES,
+  dual,
+  formatAmount,
+  type CurrencyCode,
+  type WaitingOn,
+} from "@contracts/crm";
+import { NewOpportunityButton } from "./CrmQuickCreate";
+import { DocsSection, PaymentMilestonesSection } from "./EntitySubSections";
 import type { AppRouter } from "../../../api/router";
 
 type OppRow = inferRouterOutputs<AppRouter>["crm"]["opportunity"]["list"][number];
@@ -85,16 +97,40 @@ function stageText(stage: string): string {
 /* ------------------------------------------------------------------ */
 
 export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const stageFilter = (searchParams.get("stage") ?? "").trim();
   const qc = useQueryClient();
+  const utils = trpc.useUtils();
   const { data: oppData, isLoading, refetch } = trpc.crm.opportunity.list.useQuery({});
   const { data: accountData, refetch: refetchAccounts } = trpc.crm.account.list.useQuery();
   const [open, setOpen] = React.useState<OppRow | null>(null);
+  const [confirmDel, setConfirmDel] = React.useState(false);
 
-  const update = trpc.crm.opportunity.update.useMutation({
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm", "opportunity", "list"] }),
+  const invalidateOpp = () => {
+    void utils.crm.opportunity.list.invalidate();
+    void utils.crm.opportunity.summary.invalidate();
+    void utils.ai.briefing.invalidate();
+  };
+  const update = trpc.crm.opportunity.update.useMutation({ onSuccess: invalidateOpp });
+  const remove = trpc.crm.opportunity.remove.useMutation({
+    onSuccess: () => {
+      invalidateOpp();
+      setConfirmDel(false);
+      setOpen(null);
+    },
   });
 
   const rows = oppData ?? [];
+  const filteredRows = React.useMemo(
+    () => (stageFilter ? rows.filter((r) => r.stage === stageFilter) : rows),
+    [rows, stageFilter],
+  );
+  const stageFilterLabel = stageFilter ? (OPP_STAGE_META[stageFilter]?.zh ?? stageFilter) : "";
+  const clearStageFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("stage");
+    setSearchParams(next, { replace: true });
+  };
 
   const accountMap = React.useMemo(() => {
     const m = new Map<number, string>();
@@ -125,6 +161,19 @@ export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
       }
       case "amountCny":
         patch.amountCny = asNumber(value);
+        break;
+      case "currency": {
+        const cur = asText(value)?.toUpperCase();
+        if (cur && (CURRENCIES as readonly string[]).includes(cur)) patch.currency = cur as CurrencyCode;
+        break;
+      }
+      case "waitingOn": {
+        const w = asText(value);
+        if (w && (WAITING_ON_VALUES as readonly string[]).includes(w)) patch.waitingOn = w as WaitingOn;
+        break;
+      }
+      case "waitingWho":
+        patch.waitingWho = asText(value);
         break;
       case "probability": {
         const n = asNumber(value);
@@ -200,6 +249,28 @@ export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
       align: "right", editable: true,
       value: (r) => r.amountCny,
       sortValue: (r) => (r.amountCny === null ? null : Number(r.amountCny)),
+      render: (r) => <span className="tabular-nums">{formatAmount(r.amountCny, r.currency)}</span>,
+    },
+    {
+      key: "currency", zh: "币种", en: "Currency", type: "enum", width: 84,
+      options: CURRENCIES.map((c) => ({ value: c, zh: c })),
+      filterable: true, editable: true,
+      value: (r) => r.currency || "CNY",
+    },
+    {
+      key: "waitingOn", zh: "卡点状态", en: "Waiting on", type: "enum", width: 120,
+      options: WAITING_ON_VALUES.map((w) => ({ value: w, zh: WAITING_ON_META[w].zh, en: WAITING_ON_META[w].en })),
+      filterable: true, editable: true,
+      value: (r) => r.waitingOn || "none",
+      render: (r) => {
+        const w = (r.waitingOn as WaitingOn | null) ?? "none";
+        const m = WAITING_ON_META[w] ?? WAITING_ON_META.none;
+        return w === "none" ? <span className="opacity-30">—</span> : <span style={{ fontSize: 11.5, fontWeight: 600, color: m.color }}>{m.zh}</span>;
+      },
+    },
+    {
+      key: "waitingWho", zh: "等待方", en: "Waiting who", type: "text", width: 110,
+      editable: true, value: (r) => r.waitingWho,
     },
     {
       key: "probability", zh: "概率(%)", en: "Probability", type: "number", width: 90,
@@ -257,15 +328,33 @@ export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <>
+      {stageFilter && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 14px", marginBottom: 10, borderRadius: 12, background: "#EEF2FF", border: "1px solid #C7D2FE", fontSize: 12.5, color: "#3730A3" }}>
+          <span>当前筛选：阶段 <b>{stageFilterLabel}</b>（共 {filteredRows.length} 项 / 总计 {rows.length} 项）</span>
+          <button type="button" className="nbtn" style={{ padding: "3px 10px", fontSize: 12 }} onClick={clearStageFilter}>
+            清除筛选 ×
+          </button>
+        </div>
+      )}
       <DataTable<OppRow>
         columns={columns}
-        rows={rows}
+        rows={filteredRows}
         loading={isLoading}
         rowKey={(r) => r.id}
         storageKey="opportunities"
         exportName="商机"
         emptyTitle="还没有商机"
-        emptyHint="从「客户卡」或「商机管道」页新建商机"
+        emptyHint="点击「＋ 新建商机」创建第一条商机"
+        toolbarExtra={
+          <NewOpportunityButton
+            accounts={(accountData ?? []).map((a) => ({ id: a.id, name: a.name }))}
+            onCreated={() => {
+              void refetch();
+              void refetchAccounts();
+              void qc.invalidateQueries();
+            }}
+          />
+        }
         onRowClick={(r) => setOpen(r)}
         onCellEdit={isAdmin ? save : undefined}
         onRefresh={() => {
@@ -275,10 +364,26 @@ export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
         initialSort={{ key: "amountCny", dir: "desc" }}
       />
 
-      <Drawer open={!!open} onOpenChange={(v) => !v && setOpen(null)}>
+      <Drawer open={!!open} onOpenChange={(v) => { if (!v) { setOpen(null); setConfirmDel(false); } }}>
         <DrawerContent className="max-h-[85vh]">
           <DrawerHeader>
-            <DrawerTitle>{current?.title}</DrawerTitle>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <DrawerTitle>{current?.title}</DrawerTitle>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {isAdmin && current && (
+                  confirmDel ? (
+                    <button className="nbtn" style={{ color: "#D64545", borderColor: "#F3C4C4", fontSize: 12 }} onClick={() => remove.mutate({ id: current.id })} disabled={remove.isPending}>
+                      确认删除
+                    </button>
+                  ) : (
+                    <button className="nbtn" style={{ color: "#D64545", fontSize: 12 }} onClick={() => setConfirmDel(true)}>
+                      删除商机
+                    </button>
+                  )
+                )}
+                <button className="nicon" onClick={() => { setOpen(null); setConfirmDel(false); }} aria-label="关闭">×</button>
+              </div>
+            </div>
             <DrawerDescription>
               {current && (
                 <>
@@ -287,7 +392,13 @@ export function OpportunitiesTable({ isAdmin }: { isAdmin: boolean }) {
               )}
             </DrawerDescription>
           </DrawerHeader>
-          {current && <OpportunityDetail opp={current} accountName={accountName(current.accountId)} />}
+          {current && (
+            <div className="overflow-auto px-4 pb-6">
+              <OpportunityDetail opp={current} accountName={accountName(current.accountId)} />
+              <DocsSection subjectType="opportunity" subjectId={current.id} isAdmin={isAdmin} />
+              <PaymentMilestonesSection subjectType="opportunity" subjectId={current.id} defaultCurrency={current.currency} isAdmin={isAdmin} />
+            </div>
+          )}
         </DrawerContent>
       </Drawer>
     </>
@@ -325,7 +436,7 @@ function OpportunityDetail({ opp, accountName }: { opp: OppRow; accountName: str
             {dual(m?.zh ?? opp.stage, m?.en)}
           </Badge>
         </Field>
-        <Field label="金额">{money(opp.amountCny)}</Field>
+        <Field label="金额">{formatAmount(opp.amountCny, opp.currency)}</Field>
         <Field label="概率">{opp.probability === null ? "—" : `${opp.probability}%`}</Field>
         <Field label="预计成交">{opp.expectedClose ?? "—"}</Field>
         <Field label="下一步">{opp.nextAction || "—"}</Field>

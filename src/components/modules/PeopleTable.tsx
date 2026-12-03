@@ -4,6 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { DataTable, type Column, type ColumnOption } from "@/components/table/DataTable";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from "@/components/ui/drawer";
 import { FollowupSection } from "@/components/modules/FollowupsPage";
+import { NewPersonButton } from "@/components/modules/CrmQuickCreate";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CONTACT_ROLE_META, OUTREACH_STAGE_META, dual } from "@contracts/crm";
@@ -175,12 +176,16 @@ function EnumCell({
 
 export function PeopleTable({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
+  const utils = trpc.useUtils();
   const { data, isLoading, refetch } = trpc.crm.contact.list.useQuery();
   const { data: accounts, isLoading: accountsLoading } = trpc.crm.account.list.useQuery();
   const [open, setOpen] = React.useState<PeopleRow | null>(null);
 
   const update = trpc.crm.contact.update.useMutation({
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm", "contact", "list"] }),
+    onSuccess: () => {
+      void utils.crm.contact.list.invalidate();
+      void utils.ai.briefing.invalidate();
+    },
   });
 
   const rows: PeopleRow[] = data ?? [];
@@ -360,13 +365,21 @@ export function PeopleTable({ isAdmin }: { isAdmin: boolean }) {
         storageKey="people"
         exportName="人脉"
         emptyTitle="人脉簿还是空的"
-        emptyHint="从导入表或客户卡新增联系人"
+        emptyHint="点击「＋ 新建人脉」添加联系人或顾问"
         onRowClick={(r) => setOpen(r)}
         onRefresh={() => void refetch()}
         toolbarExtra={
-          <span className="whitespace-nowrap">
-            共 {stats.total} 人 · 待触达 {stats.toContact} · 推进中 {stats.advancing}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {isAdmin && (
+              <NewPersonButton
+                accounts={(accounts ?? []).map((a) => ({ id: a.id, name: a.name }))}
+                onCreated={() => { void refetch(); void qc.invalidateQueries(); }}
+              />
+            )}
+            <span className="whitespace-nowrap">
+              共 {stats.total} 人 · 待触达 {stats.toContact} · 推进中 {stats.advancing}
+            </span>
+          </div>
         }
         onCellEdit={
           isAdmin
@@ -381,7 +394,10 @@ export function PeopleTable({ isAdmin }: { isAdmin: boolean }) {
       <Drawer open={!!opened} onOpenChange={(v) => !v && setOpen(null)}>
         <DrawerContent className="max-h-[85vh]">
           <DrawerHeader>
-            <DrawerTitle>{opened?.name}</DrawerTitle>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <DrawerTitle>{opened?.name}</DrawerTitle>
+              <button className="nicon" onClick={() => setOpen(null)} aria-label="关闭">×</button>
+            </div>
             <DrawerDescription>
               {opened && (
                 <>

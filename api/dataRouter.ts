@@ -9,19 +9,19 @@
 import { z } from "zod";
 import mysql from "mysql2/promise";
 import { createRouter, adminQuery } from "./middleware";
-import { env } from "./lib/env";
+import { buildPoolOptions } from "./queries/connection";
 
 let pool: mysql.Pool | null = null;
 function db() {
   if (!pool) {
-    pool = mysql.createPool({ uri: env.databaseUrl, connectionLimit: 2 });
+    pool = mysql.createPool({ ...buildPoolOptions(), connectionLimit: 2 });
   }
   return pool;
 }
 
 /** 可见表清单：name + 中文名 + 可编辑字段白名单 */
 export const DATA_TABLES: Record<string, { label: string; edit: string[] }> = {
-  tasks: { label: "本周任务", edit: ["title", "track", "priority", "dueDate", "link", "done", "weekOf", "completedDay"] },
+  tasks: { label: "本周任务", edit: ["title", "track", "molecule", "subTrack", "partnerName", "priority", "dueDate", "link", "done", "weekOf", "completedDay"] },
   events: { label: "日历事项", edit: ["date", "title", "kind", "startMin", "endMin", "location"] },
   milestones: { label: "关键节点", edit: ["title", "targetDate", "startDate"] },
   notes: { label: "便签", edit: ["content", "sortOrder"] },
@@ -30,15 +30,18 @@ export const DATA_TABLES: Record<string, { label: string; edit: string[] }> = {
   links: { label: "快捷入口", edit: ["label", "url", "sortOrder"] },
   activity: { label: "每日打卡/收工", edit: ["day", "level", "offworkMin"] },
   accounts: { label: "客户/合作方", edit: ["name", "relationshipType", "kind", "industry", "stage", "website", "location", "source", "nextActionAt", "lastContactAt", "tags", "memo", "product", "businessModel", "cooperation", "organism", "maturity"] },
-  contacts: { label: "人脉/联系人", edit: ["accountId", "name", "title", "dept", "roleInDeal", "stance", "influence", "email", "wechat", "phone", "memo", "lastContactAt", "roleType", "outreachStage", "linkedinUrl", "referral", "tags", "emailKind", "affiliation"] },
-  opportunities: { label: "商机", edit: ["title", "stage", "amountCny", "probability", "expectedClose", "nextAction", "nextActionDue", "lostReason", "tags", "memo", "techDiscussionDone", "proposalSent", "sampleSent", "pocPassed", "ndaSigned", "contractSigned"] },
+  contacts: { label: "人脉/联系人", edit: ["accountId", "supplierId", "name", "title", "dept", "roleInDeal", "stance", "influence", "email", "wechat", "phone", "memo", "lastContactAt", "roleType", "outreachStage", "linkedinUrl", "referral", "tags", "emailKind", "affiliation"] },
+  opportunities: { label: "商机", edit: ["title", "stage", "amountCny", "currency", "probability", "expectedClose", "nextAction", "nextActionDue", "waitingOn", "waitingWho", "waitingSince", "lostReason", "tags", "memo", "techDiscussionDone", "proposalSent", "sampleSent", "pocPassed", "ndaSigned", "contractSigned"] },
   activities: { label: "CRM 沟通记录", edit: ["summary", "contacts", "nextActionAt", "happenedAt"] },
-  samples: { label: "样品", edit: ["title", "qtySpec", "sentAt", "tracking", "status", "feedback", "followUpAt"] },
-  suppliers: { label: "供应商", edit: ["name", "stage", "category", "contactName", "contactPhone", "contactWechat", "amountCny", "startDate", "endDate", "accountTerms", "singleSource", "risk", "memo", "tags", "location", "ndaSigned", "ndaDate"] },
+  samples: { label: "样品/菌株物流", edit: ["title", "molecule", "supplierId", "direction", "qtySpec", "tempRequirement", "customsStatus", "hasCoa", "sentAt", "tracking", "status", "feedback", "followUpAt"] },
+  suppliers: { label: "供应商", edit: ["name", "stage", "category", "contactName", "contactEmail", "contactPhone", "contactWechat", "amountCny", "currency", "startDate", "endDate", "accountTerms", "nextAction", "nextActionDue", "waitingOn", "waitingWho", "waitingSince", "singleSource", "risk", "memo", "tags", "location", "ndaSigned", "ndaDate"] },
   investors: { label: "投资人", edit: ["name", "firm", "round", "stage", "contactName", "contactTitle", "contactEmail", "emailKind", "contactLinkedin", "firstContactAt", "lastContactAt", "nextAction", "progressNote", "referral", "tags", "memo"] },
-  rfqs: { label: "询价", edit: ["item", "qty", "priceCny", "deliveryDays", "validUntil", "status", "memo"] },
+  rfqs: { label: "询价", edit: ["item", "qty", "priceCny", "currency", "deliveryDays", "validUntil", "status", "memo"] },
   quality_events: { label: "供应商质量事件", edit: ["summary", "impact", "resolvedAt", "memo"] },
-  docs: { label: "文档外链", edit: ["title", "url", "version"] },
+  docs: { label: "协议与文档", edit: ["title", "url", "version", "signStatus", "signedAt", "expiresAt", "threadUrl"] },
+  payment_milestones: { label: "付款节点", edit: ["title", "amount", "currency", "dueCondition", "dueDate", "invoiceStatus", "paidStatus", "paidAt", "note"] },
+  compliance_items: { label: "合规/IP专项", edit: ["category", "molecule", "title", "counterparty", "stage", "scopeRights", "dueDate", "owner", "docUrl", "memo"] },
+  compliance_materials: { label: "合规材料清单", edit: ["title", "owner", "status", "dueDate", "docUrl", "note"] },
   company_library: { label: "公司库(情报·只读)", edit: [] },
   funding_events: { label: "融资事件(情报·只读)", edit: [] },
 };

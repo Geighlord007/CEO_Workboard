@@ -2,7 +2,7 @@ import { z } from "zod";
 import { and, asc, count, eq, gte, isNotNull } from "drizzle-orm";
 import { adminWrite, authedQuery, createRouter } from "./middleware";
 import { getDb } from "./queries/connection";
-import { tasks, TRACKS } from "@db/schema";
+import { tasks, TRACKS, MOLECULES } from "@db/schema";
 import { DAY_RE, dayFmt } from "./helpers";
 
 /** 任务路由：周清单增删勾选 + 按完成日期聚合（热力图/趋势线数据源） */
@@ -37,6 +37,9 @@ export const taskRouter = createRouter({
       z.object({
         title: z.string().trim().min(1).max(500),
         track: z.enum(TRACKS),
+        molecule: z.enum(MOLECULES).nullish(),
+        subTrack: z.string().max(48).nullish(),
+        partnerName: z.string().max(160).nullish(),
         priority: z.number().int().min(0).max(2).default(1),
         dueDate: z.string().regex(DAY_RE).nullish(),
         link: z.string().max(1000).nullish(),
@@ -49,6 +52,9 @@ export const taskRouter = createRouter({
         .values({
           title: input.title,
           track: input.track,
+          molecule: input.molecule ?? null,
+          subTrack: input.subTrack ?? null,
+          partnerName: input.partnerName ?? null,
           priority: input.priority,
           dueDate: input.dueDate ?? null,
           link: input.link ?? null,
@@ -62,6 +68,9 @@ export const taskRouter = createRouter({
         id: z.number(),
         title: z.string().trim().min(1).max(500),
         track: z.enum(TRACKS),
+        molecule: z.enum(MOLECULES).nullish(),
+        subTrack: z.string().max(48).nullish(),
+        partnerName: z.string().max(160).nullish(),
         priority: z.number().int().min(0).max(2),
         dueDate: z.string().regex(DAY_RE).nullish(),
         link: z.string().max(1000).nullish(),
@@ -73,6 +82,9 @@ export const taskRouter = createRouter({
         .set({
           title: input.title,
           track: input.track,
+          molecule: input.molecule ?? null,
+          subTrack: input.subTrack ?? null,
+          partnerName: input.partnerName ?? null,
           priority: input.priority,
           dueDate: input.dueDate ?? null,
           link: input.link ?? null,

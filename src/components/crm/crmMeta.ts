@@ -83,6 +83,8 @@ export const ACTIVITY_KIND_LABEL: Record<(typeof CMD_ACTIVITY_KINDS)[number], st
 export const SAMPLE_STATUS = [
   "requested",
   "sent",
+  "in_transit",
+  "delivered",
   "testing",
   "passed",
   "failed",
@@ -90,8 +92,10 @@ export const SAMPLE_STATUS = [
 ] as const;
 
 export const SAMPLE_STATUS_LABEL: Record<(typeof SAMPLE_STATUS)[number], string> = {
-  requested: "申请中",
+  requested: "待寄",
   sent: "已寄出",
+  in_transit: "清关/转运中",
+  delivered: "已签收",
   testing: "测试中",
   passed: "通过",
   failed: "失败",
@@ -101,6 +105,8 @@ export const SAMPLE_STATUS_LABEL: Record<(typeof SAMPLE_STATUS)[number], string>
 export const SAMPLE_STATUS_COLOR: Record<(typeof SAMPLE_STATUS)[number], string> = {
   requested: "var(--n-dim)",
   sent: "#3b82f6",
+  in_transit: "#4B57E8",
+  delivered: "#138A53",
   testing: "#eab308",
   passed: "#22c55e",
   failed: "#ef4444",

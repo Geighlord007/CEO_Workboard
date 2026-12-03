@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { addDays, dayFmt, pad2, thisMondayStr } from "@/lib/dates";
 import { fmtCurrency, oppStageLabel, oppStageShort, useLocale } from "@/hooks/useLocale";
+import { CURRENCY_SYMBOL, type CurrencyCode } from "@contracts/crm";
 
 /** Row 1 左英雄卡：商业管道总值 + 3 个内嵌浅灰子指标块 */
 export function PipelineHeroCard({
@@ -31,8 +33,13 @@ export function PipelineHeroCard({
   const alertTotal =
     (briefing?.overdueTasks.length ?? 0) +
     (briefing?.staleOpportunities.length ?? 0) +
+    (briefing?.staleSuppliers?.length ?? 0) +
+    (briefing?.pendingPayments?.length ?? 0) +
+    (briefing?.upcomingCompliance?.length ?? 0) +
+    (briefing?.staleDocs?.length ?? 0) +
     (briefing?.pendingSamples.length ?? 0) +
     (briefing?.openRisks.length ?? 0);
+  const currencyEntries = Object.entries(summary?.byCurrency ?? {}).filter(([, v]) => v > 0);
 
   return (
     <div className="ncard wb-card-pad" style={{ justifyContent: "space-between", height: "100%" }}>
@@ -52,6 +59,14 @@ export function PipelineHeroCard({
         <div className="font-dot" style={{ fontSize: 34, lineHeight: 1.1, marginTop: 14, color: "#1F2128" }}>
           {fmtCurrency(totalAmount, locale)}
         </div>
+        {currencyEntries.length > 0 && (
+          <div style={{ fontSize: 11.5, color: "#4B57E8", marginTop: 6, fontWeight: 500 }}>
+            {t("Original currencies: ", "原币种构成：")}
+            {currencyEntries
+              .map(([c, v]) => `${c} ${CURRENCY_SYMBOL[c as CurrencyCode] ?? ""}${new Intl.NumberFormat("zh-CN").format(Math.round(v))}`)
+              .join(" · ")}
+          </div>
+        )}
         <div style={{ fontSize: 12, color: "#6F767E", marginTop: 8 }}>
           {t(
             `Across ${briefing?.stats.accounts ?? 0} accounts & ${briefing?.stats.companyLibrary ?? 0} industry companies;`,
@@ -59,8 +74,8 @@ export function PipelineHeroCard({
           )}
           {totalAmount === 0 && openCount > 0
             ? t(
-                ` ${openCount} open deals need amount estimates (click ✎ Edit below).`,
-                ` 其中 ${openCount} 项商机暂未填写金额（可在下方「✎ 编辑/跟进」补充）。`,
+                ` ${openCount} open deals need amount estimates (edit in CRM → Opportunities).`,
+                ` 其中 ${openCount} 项商机暂未填写金额（可在「CRM → 商机」补充）。`,
               )
             : t(` ${staleCount} deals need attention.`, ` 其中 ${staleCount} 项商机需重点推进。`)}
         </div>
@@ -228,25 +243,31 @@ export function InvestorDonutCard() {
     <div className="ncard wb-card-pad" style={{ justifyContent: "space-between", height: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <span style={{ fontSize: 15, fontWeight: 600, color: "#1F2128" }}>{t("Funding Breakdown", "融资推进结构")}</span>
-        <span style={{ fontSize: 12, color: "#6F767E", background: "#F5F6F8", padding: "4px 10px", borderRadius: 999 }}>
-          {t("Pool", "总库")} {total}
-        </span>
+        <Link to="/crm?mod=funding" style={{ fontSize: 12, color: "#4B57E8", background: "#EEF2FF", padding: "4px 10px", borderRadius: 999, textDecoration: "none", fontWeight: 500 }}>
+          {t("Pool", "总库")} {total} ↗
+        </Link>
       </div>
 
-      <div style={{ display: "flex", justifyContent: "center", margin: "10px 0" }}>
+      <Link to="/crm?mod=funding&stage=active" style={{ display: "flex", justifyContent: "center", margin: "10px 0", textDecoration: "none" }} title="点击查看活跃推进中的投资人">
         <svg viewBox="0 0 180 160" style={{ width: 176, height: 156 }}>
           <circle cx={90} cy={80} r={56} fill="none" stroke="#EAECEF" strokeWidth={18} strokeDasharray={`${Math.max(4, seg1 - 4)} ${c}`} transform="rotate(-110 90 80)" strokeLinecap="round" />
           <circle cx={90} cy={80} r={56} fill="none" stroke="#7C8492" strokeWidth={18} strokeDasharray={`${Math.max(4, seg2 - 4)} ${c}`} strokeDashoffset={-seg1} transform="rotate(-110 90 80)" strokeLinecap="round" />
           <circle cx={90} cy={80} r={56} fill="none" stroke="#1F2128" strokeWidth={18} strokeDasharray={`${Math.max(4, seg3 - 2)} ${c}`} strokeDashoffset={-(seg1 + seg2)} transform="rotate(-110 90 80)" strokeLinecap="round" />
           <text x={90} y={78} textAnchor="middle" fontSize={24} fontWeight={700} fill="#1F2128">{activeTotal}</text>
-          <text x={90} y={96} textAnchor="middle" fontSize={10} fill="#6F767E">{funded > 0 ? t(`Active · ${funded} funded`, `活跃 · 已投 ${funded}`) : t("Active Pipeline", "活跃推进中")}</text>
+          <text x={90} y={96} textAnchor="middle" fontSize={10} fill="#6F767E">{funded > 0 ? t(`Active · ${funded} funded`, `活跃 · 已投 ${funded}`) : t("Active Pipeline", "活跃推进中 ↗")}</text>
         </svg>
-      </div>
+      </Link>
 
-      <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: 14, fontSize: 12, color: "#6F767E" }}>
-        <span style={{ display: "flex", alignItems: "center", gap: 6 }}><i style={{ width: 9, height: 9, borderRadius: 999, background: "#1F2128", display: "inline-block" }} />{t("DD/TS", "尽调/TS")} <b style={{ color: "#1F2128" }}>{late}</b></span>
-        <span style={{ display: "flex", alignItems: "center", gap: 6 }}><i style={{ width: 9, height: 9, borderRadius: 999, background: "#7C8492", display: "inline-block" }} />{t("Contacted", "接触中")} <b style={{ color: "#1F2128" }}>{early}</b></span>
-        <span style={{ display: "flex", alignItems: "center", gap: 6 }}><i style={{ width: 9, height: 9, borderRadius: 999, background: "#E5E7EB", display: "inline-block" }} />{t("Pool", "其余库容")} <b style={{ color: "#1F2128" }}>{rest}</b></span>
+      <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
+        <Link to="/crm?mod=funding&stage=late" style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 999, background: "#F5F6F8", color: "#4B5563", textDecoration: "none" }}>
+          <i style={{ width: 8, height: 8, borderRadius: 999, background: "#1F2128", display: "inline-block" }} />{t("DD/TS", "尽调/TS")} <b style={{ color: "#1F2128" }}>{late}</b>
+        </Link>
+        <Link to="/crm?mod=funding&stage=early" style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 999, background: "#F5F6F8", color: "#4B5563", textDecoration: "none" }}>
+          <i style={{ width: 8, height: 8, borderRadius: 999, background: "#7C8492", display: "inline-block" }} />{t("Contacted", "接触中")} <b style={{ color: "#1F2128" }}>{early}</b>
+        </Link>
+        <Link to="/crm?mod=funding&stage=to_contact" style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 999, background: "#F5F6F8", color: "#4B5563", textDecoration: "none" }}>
+          <i style={{ width: 8, height: 8, borderRadius: 999, background: "#CBD5E1", display: "inline-block" }} />{t("Pool", "待触达")} <b style={{ color: "#1F2128" }}>{rest}</b>
+        </Link>
       </div>
     </div>
   );
@@ -276,9 +297,12 @@ export function StageActivityBarCard() {
           <span style={{ fontSize: 15, fontWeight: 600, color: "#1F2128" }}>{t("Stage Distribution", "商机阶段分布")}</span>
           <span className="wb-desktop-only" style={{ fontSize: 12, color: "#6F767E", marginLeft: 8 }}>{t("Click a bar to inspect volume & count", "点击柱体查看各阶段金额与项目数")}</span>
         </div>
-        <span style={{ fontSize: 12, color: "#6F767E", background: "#F5F6F8", padding: "4px 10px", borderRadius: 999 }}>
-          {selected.label} · {selected.count} {t("deals", "项")} · {fmtCurrency(selected.amount, locale)}
-        </span>
+        <Link
+          to={`/crm?mod=business&sub=oppsTable&stage=${selected.key}`}
+          style={{ fontSize: 12, color: "#4B57E8", background: "#EEF2FF", padding: "4px 10px", borderRadius: 999, textDecoration: "none", fontWeight: 500 }}
+        >
+          {selected.label} · {selected.count} {t("deals", "项")} · {fmtCurrency(selected.amount, locale)} ↗
+        </Link>
       </div>
 
       <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 8, height: 176, marginTop: 18, paddingTop: 16, borderBottom: "1px dashed #E5E7EB" }}>
