@@ -84,13 +84,13 @@ const TOOLS: McpTool[] = [
   {
     name: "wb_stats",
     description:
-      "按维度聚合统计 WorkBoard 底账指标（investor_stage / supplier_category / opportunity_stage / account_stage / contact_role）。",
+      "按维度聚合统计 WorkBoard 底账指标（investor_stage / supplier_category / opportunity_stage / account_stage / contact_role / research_category）。",
     inputSchema: {
       type: "object",
       properties: {
         dimension: {
           type: "string",
-          enum: ["investor_stage", "supplier_category", "opportunity_stage", "account_stage", "contact_role"],
+          enum: ["investor_stage", "supplier_category", "opportunity_stage", "account_stage", "contact_role", "research_category"],
         },
       },
       required: ["dimension"],
