@@ -39,7 +39,8 @@ export function toSlackMrkdwn(input: string): string {
   const cleanInline = (s: string) =>
     s
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "<$2|$1>")
-      .replace(/\*\*(.+?)\*\*/g, "*$1*");
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\*([^*\n]+)\*/g, "$1");
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
@@ -51,7 +52,7 @@ export function toSlackMrkdwn(input: string): string {
       i += 2;
       while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
         const cells = splitRow(lines[i]);
-        const parts = cells.map((c, idx) => (idx === 0 ? `*${c}*` : (headers[idx] ? `${headers[idx]}：${c}` : c))).filter(Boolean);
+        const parts = cells.map((c, idx) => (idx === 0 ? c : (headers[idx] ? `${headers[idx]}：${c}` : c))).filter(Boolean);
         if (parts.length) out.push(`• ${parts.join("｜")}`);
         i++;
       }
@@ -62,7 +63,7 @@ export function toSlackMrkdwn(input: string): string {
     const hMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
     if (hMatch) {
       if (out.length && out[out.length - 1] !== "") out.push("");
-      out.push(`*${cleanInline(hMatch[1].trim())}*`);
+      out.push(`▸ ${cleanInline(hMatch[1].trim())}`);
       continue;
     }
     if (/^[-*]\s+/.test(trimmed)) {
