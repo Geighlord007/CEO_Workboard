@@ -33,6 +33,47 @@ export function verifySlackSignature(
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+export function toSlackMrkdwn(input: string): string {
+  const lines = String(input || "").replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  const cleanInline = (s: string) =>
+    s
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "<$2|$1>")
+      .replace(/\*\*(.+?)\*\*/g, "*$1*");
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed) { out.push(""); continue; }
+    if (trimmed.includes("|") && i + 1 < lines.length && /^\|?[\s:-]+(\|[\s:-]+)+\|?$/.test(lines[i + 1].trim())) {
+      const splitRow = (r: string) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => cleanInline(c.trim()));
+      const headers = splitRow(trimmed);
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        const cells = splitRow(lines[i]);
+        const parts = cells.map((c, idx) => (idx === 0 ? `*${c}*` : (headers[idx] ? `${headers[idx]}：${c}` : c))).filter(Boolean);
+        if (parts.length) out.push(`• ${parts.join("｜")}`);
+        i++;
+      }
+      i--;
+      out.push("");
+      continue;
+    }
+    const hMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+    if (hMatch) {
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      out.push(`*${cleanInline(hMatch[1].trim())}*`);
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      out.push(`• ${cleanInline(trimmed.replace(/^[-*]\s+/, ""))}`);
+      continue;
+    }
+    out.push(cleanInline(raw));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 async function slackPost(method: string, body: Record<string, unknown>) {
   const payload = method === "chat.postMessage"
     ? { unfurl_links: false, unfurl_media: false, ...body }
@@ -96,7 +137,7 @@ async function handleUserDm(channel: string, userId: string, rawText: string) {
   sess.history = [...sess.history.slice(-8), { role: "user", content: text }];
   try {
     const res = await runPersonalAgent(sess.history);
-    let out = res.reply.replace(/\*\*(.+?)\*\*/g, "*$1*");
+    let out = toSlackMrkdwn(res.reply);
     if (res.proposedSteps.length > 0) {
       const saved = await saveProposal(res.proposedSteps, `slack:${userId}`);
       sess.pendingPlanId = saved.planId;
