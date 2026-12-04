@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { addDays, dayFmt, mondayOf, parseDay, thisMondayStr, todayStr } from "@/lib/dates";
-import { OPP_STAGE_ORDER } from "@/components/crm/crmMeta";
-import { oppStageLabel, riskLevelLabel, useLocale } from "@/hooks/useLocale";
+import { oppStageLabel, relStageLabel, riskLevelLabel, useLocale } from "@/hooks/useLocale";
+import { AlertFollowupEditor } from "./AlertFollowupEditor";
 import {
   COMPLIANCE_STAGE_META,
   normalizeComplianceStage,
@@ -29,15 +29,8 @@ export function OverviewAlertsTab({
   const [kind, setKind] = useState<AlertKind>("all");
   const [rescheduleId, setRescheduleId] = useState<number | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
-  const [editingOppId, setEditingOppId] = useState<number | null>(null);
-  const [oppStage, setOppStage] = useState("identify");
-  const [oppAmt, setOppAmt] = useState("");
-  const [oppNext, setOppNext] = useState("");
-  const [oppDue, setOppDue] = useState("");
-  const [oppNote, setOppNote] = useState("");
+  const [editor, setEditor] = useState<string | null>(null);
   const [confirmDelKey, setConfirmDelKey] = useState<string | null>(null);
-  const [lostOppId, setLostOppId] = useState<number | null>(null);
-  const [lostReason, setLostReason] = useState("");
   const [archivingDocId, setArchivingDocId] = useState<number | null>(null);
   const [archiveUrl, setArchiveUrl] = useState("");
 
@@ -62,8 +55,6 @@ export function OverviewAlertsTab({
   const toggleTask = trpc.task.toggle.useMutation({ onSuccess: invalidateAll });
   const rescheduleTask = trpc.task.reschedule.useMutation({ onSuccess: () => { invalidateAll(); setRescheduleId(null); } });
   const removeTask = trpc.task.remove.useMutation({ onSuccess: () => { invalidateAll(); setConfirmDelKey(null); } });
-  const moveOpp = trpc.crm.opportunity.update.useMutation({ onSuccess: () => { invalidateAll(); setEditingOppId(null); setLostOppId(null); setLostReason(""); } });
-  const logActivity = trpc.crm.activity.create.useMutation({ onSuccess: () => { invalidateAll(); setOppNote(""); setEditingOppId(null); } });
   const updateSample = trpc.crm.sample.update.useMutation({ onSuccess: invalidateAll });
   const resolveRisk = trpc.risk.setResolved.useMutation({ onSuccess: invalidateAll });
   const removeRisk = trpc.risk.remove.useMutation({ onSuccess: () => { invalidateAll(); setConfirmDelKey(null); } });
@@ -96,29 +87,11 @@ export function OverviewAlertsTab({
     color: on ? "#FFFFFF" : danger ? "#D64545" : "#6F767E",
   });
 
-  const stepOpp = (o: { id: number; stage: string }, dir: -1 | 1) => {
-    const cur = OPP_STAGE_ORDER.indexOf(o.stage as (typeof OPP_STAGE_ORDER)[number]);
-    const next = OPP_STAGE_ORDER[(cur >= 0 ? cur : 0) + dir];
-    if (!next) return;
-    if (next === "lost") {
-      setLostOppId(o.id);
-      setLostReason("");
-      return;
-    }
-    moveOpp.mutate({ id: o.id, patch: { stage: next } });
-  };
-
-  const openOppEditor = (o: (typeof opps)[number]) => {
-    if (editingOppId === o.id) {
-      setEditingOppId(null);
-      return;
-    }
-    setEditingOppId(o.id);
-    setOppStage(o.stage);
-    setOppAmt(o.amountCny != null ? String(o.amountCny) : "");
-    setOppNext(o.nextAction ?? "");
-    setOppDue(o.nextActionDue ?? "");
-    setOppNote("");
+  const toggleEditor = (key: string) => setEditor((current) => current === key ? null : key);
+  const closeEditor = (key: string) => setEditor((current) => current === key ? null : current);
+  const finishEditing = (key: string) => {
+    invalidateAll();
+    closeEditor(key);
   };
 
   const plus3 = dayFmt(addDays(new Date(), 3));
@@ -192,13 +165,19 @@ export function OverviewAlertsTab({
 
       {show("supplier") && suppliers.map((s) => {
         const wm = s.waitingOn && s.waitingOn !== "none" ? WAITING_ON_META[s.waitingOn as WaitingOn] : null;
+        const editorKey = `supplier-${s.id}`;
         return (
-          <div key={`sup-${s.id}`} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 14px", borderRadius: 12, background: s.waitingOn === "me" ? "#FDECEC" : "#F5F6F8", fontSize: 13 }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: wm?.color ?? "#6F767E" }}>{wm ? `供应商·${wm.zh}` : "待跟进供应商"}</span>
-            <span style={{ flex: 1, minWidth: 180, fontWeight: 500 }}>{s.name}{s.nextAction ? ` · ${s.nextAction}` : ""}</span>
-            {s.nextActionDue && <span className="font-dot" style={{ fontSize: 12, color: "#6F767E" }}>{s.nextActionDue}</span>}
-            <button className="nbtn" style={{ background: "#FFFFFF" }} onClick={() => updateSupplier.mutate({ id: s.id, patch: { waitingOn: "none", nextActionDue: plus7 } })}>+7天跟进</button>
-            <button className="nbtn" style={{ padding: "4px 8px", color: "#4B57E8", background: "#EEF0FD", borderColor: "#D8DDFB" }} onClick={() => onOpenAi(`查看供应商「${s.name}」的跟进与卡点，起草催办邮件`)}>✦</button>
+          <div key={editorKey} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 14px", borderRadius: 12, background: s.waitingOn === "me" ? "#FDECEC" : "#F5F6F8", fontSize: 13 }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span style={{ fontSize: 11, fontWeight: 600, color: wm?.color ?? "#6F767E" }}>{wm ? t(`Supplier · ${wm.en}`, `供应商·${wm.zh}`) : t("Supplier follow-up", "待跟进供应商")}</span>
+              <span className="min-w-[140px] flex-1 break-words font-medium">{s.name}{s.nextAction ? ` · ${s.nextAction}` : ""}</span>
+              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-[var(--n-dim)]">{relStageLabel("supplier", s.stage, locale)}</span>
+              {s.nextActionDue && <span className="font-dot" style={{ fontSize: 12, color: "#6F767E" }}>{s.nextActionDue}</span>}
+              <button className="nbtn bg-white font-semibold" aria-expanded={editor === editorKey} onClick={() => toggleEditor(editorKey)}>{t("Edit supplier", "调整供应商")}</button>
+              <button className="nbtn bg-white" disabled={editor === editorKey || updateSupplier.isPending} onClick={() => updateSupplier.mutate({ id: s.id, patch: { waitingOn: "none", nextActionDue: plus7 } })}>{t("+7 days", "+7天跟进")}</button>
+              <button className="nbtn" style={{ padding: "4px 8px", color: "#4B57E8", background: "#EEF0FD", borderColor: "#D8DDFB" }} title={t("Ask AI", "问 AI 助手")} onClick={() => onOpenAi(`查看供应商「${s.name}」的跟进与卡点，起草催办邮件`)}>✦</button>
+            </div>
+            {editor === editorKey && <AlertFollowupEditor kind="supplier" record={s} onSaved={() => finishEditing(editorKey)} onCancel={() => closeEditor(editorKey)} />}
           </div>
         );
       })}
@@ -308,55 +287,21 @@ export function OverviewAlertsTab({
         </div>
       ))}
 
-      {show("opp") && opps.map((o) => (
-        <div key={`o-${o.id}`} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 14px", borderRadius: 12, background: "#F5F6F8", fontSize: 13 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: "#4B57E8" }}>{t("Stale Deal", "停滞商机")}</span>
-            <span style={{ flex: 1, minWidth: 160, fontWeight: 500, color: "#1F2128" }}>{o.accountName} · {o.title}</span>
-            <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, background: "#FFFFFF", color: "#6F767E", fontWeight: 500 }}>
-              {oppStageLabel(o.stage, locale)}
-            </span>
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <button className="nicon" title={t("Previous stage", "回退阶段")} onClick={() => stepOpp(o, -1)}>◀</button>
-              <button className="nicon" title={t("Next stage", "推进阶段")} onClick={() => stepOpp(o, 1)}>▶</button>
-              <button className="nbtn" style={{ background: "#FFFFFF", borderColor: "#E5E7EB", fontWeight: 600 }} onClick={() => openOppEditor(o)}>✎ {t("Update", "处理")}</button>
+      {show("opp") && opps.map((o) => {
+        const editorKey = `deal-${o.id}`;
+        return (
+          <div key={editorKey} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 14px", borderRadius: 12, background: "#F5F6F8", fontSize: 13 }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span style={{ fontSize: 11, fontWeight: 600, color: "#4B57E8" }}>{t("Stale Deal", "停滞商机")}</span>
+              <span className="min-w-[140px] flex-1 break-words font-medium">{o.accountName} · {o.title}</span>
+              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] text-[var(--n-dim)]">{oppStageLabel(o.stage, locale)}</span>
+              <button className="nbtn bg-white font-semibold" aria-expanded={editor === editorKey} onClick={() => toggleEditor(editorKey)}>{t("Edit deal", "调整商机")}</button>
+              <button className="nbtn" style={{ padding: "4px 8px", color: "#4B57E8", background: "#EEF0FD", borderColor: "#D8DDFB" }} title={t("Ask AI", "问 AI 助手")} onClick={() => onOpenAi(t(`Deal "${o.title}" stalled: check "${o.accountName}" notes and draft next step.`, `商机「${o.title}」停滞，帮我查「${o.accountName}」跟进记录并起草下一步`))}>✦</button>
             </div>
-            <button className="nbtn" style={{ padding: "4px 8px", color: "#4B57E8", background: "#EEF0FD", borderColor: "#D8DDFB" }} title={t("Ask AI", "问 AI 助手")} onClick={() => onOpenAi(t(`Deal "${o.title}" stalled: check "${o.accountName}" notes and draft next step.`, `商机「${o.title}」停滞，帮我查「${o.accountName}」跟进记录并起草下一步`))}>✦</button>
+            {editor === editorKey && <AlertFollowupEditor kind="deal" record={o} onSaved={() => finishEditing(editorKey)} onCancel={() => closeEditor(editorKey)} />}
           </div>
-          {lostOppId === o.id && (
-            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "8px 10px", borderRadius: 10, background: "#FDECEC" }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#D64545" }}>{t("Lost reason:", "标记输单：")}</span>
-              <input className="ninput" style={{ flex: 1, minWidth: 180, background: "#FFFFFF" }} placeholder={t("Reason (required)…", "请输入输单原因（必填）…")} value={lostReason} onChange={(e) => setLostReason(e.target.value)} />
-              <button className="nbtn nbtn-accent" disabled={!lostReason.trim() || moveOpp.isPending} onClick={() => moveOpp.mutate({ id: o.id, patch: { stage: "lost", lostReason: lostReason.trim() } })}>{t("Confirm Lost", "确认输单")}</button>
-              <button className="nbtn" onClick={() => setLostOppId(null)}>{t("Cancel", "取消")}</button>
-            </div>
-          )}
-          {editingOppId === o.id && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px", borderRadius: 10, background: "#FFFFFF", border: "1px solid #E5E7EB" }}>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                <select className="nselect" value={oppStage} onChange={(e) => setOppStage(e.target.value)} style={{ width: 140 }}>
-                  {OPP_STAGE_ORDER.map((s) => <option key={s} value={s}>{oppStageLabel(s, locale)}</option>)}
-                </select>
-                <input className="ninput" type="number" placeholder={t("Amount (CNY)", "金额(元)")} value={oppAmt} onChange={(e) => setOppAmt(e.target.value)} style={{ width: 115 }} />
-                <input className="ninput" placeholder={t("Next action…", "下一步行动…")} value={oppNext} onChange={(e) => setOppNext(e.target.value)} style={{ flex: 1, minWidth: 150 }} />
-                <input className="ninput" type="date" value={oppDue} onChange={(e) => setOppDue(e.target.value)} style={{ width: 140 }} />
-                <button className="nbtn nbtn-accent" disabled={moveOpp.isPending} onClick={() => {
-                  if (oppStage === "lost") { setLostOppId(o.id); setLostReason(""); return; }
-                  moveOpp.mutate({
-                    id: o.id,
-                    patch: { stage: oppStage as (typeof OPP_STAGE_ORDER)[number], amountCny: oppAmt ? Number(oppAmt) : null, nextAction: oppNext.trim() || null, nextActionDue: oppDue || null },
-                  });
-                }}>{t("Save", "保存更新")}</button>
-              </div>
-              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                <input className="ninput" placeholder={t("Or log a quick follow-up note (clears stale flag)…", "或直接记一条沟通跟进（自动刷新停滞状态）…")} value={oppNote} onChange={(e) => setOppNote(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
-                <button className="nbtn" disabled={!oppNote.trim() || logActivity.isPending} onClick={() => logActivity.mutate({ subjectType: "opportunity", subjectId: o.id, kind: "other", summary: oppNote.trim(), nextActionAt: oppDue || null })}>{t("Log Note", "记跟进")}</button>
-                <button className="nbtn" onClick={() => setEditingOppId(null)}>{t("Close", "收起")}</button>
-              </div>
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
 
       {show("sample") && samples.map((s) => (
         <div key={`s-${s.id}`} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 14px", borderRadius: 12, background: "#F5F6F8", fontSize: 13 }}>
