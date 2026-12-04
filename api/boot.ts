@@ -42,7 +42,7 @@ app.post("/api/auth/google", async (c) => {
   const opts = getSessionCookieOptions(c.req.raw.headers);
   setCookie(c, Session.cookieName, result.token, {
     ...opts,
-    maxAge: Session.maxAgeMs / 1000,
+    maxAge: Session.maxAgeSeconds,
   });
   return c.json({ ok: true });
 });
@@ -71,7 +71,7 @@ app.post("/api/auth/password/login", async (c) => {
   const opts = getSessionCookieOptions(c.req.raw.headers);
   setCookie(c, Session.cookieName, result.token, {
     ...opts,
-    maxAge: Session.maxAgeMs / 1000,
+    maxAge: Session.maxAgeSeconds,
   });
   return c.json({ ok: true });
 });
@@ -91,7 +91,7 @@ app.post("/api/auth/dev-login", async (c) => {
   await upsertGoogleUser({ email, name: "本地预览" });
   const token = await signSessionToken({ email, name: "本地预览" });
   const opts = getSessionCookieOptions(c.req.raw.headers);
-  setCookie(c, Session.cookieName, token, { ...opts, maxAge: Session.maxAgeMs / 1000 });
+  setCookie(c, Session.cookieName, token, { ...opts, maxAge: Session.maxAgeSeconds });
   return c.json({ ok: true, email });
 });
 

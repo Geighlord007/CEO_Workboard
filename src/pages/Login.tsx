@@ -301,7 +301,11 @@ export default function Login() {
           </div>
         )}
 
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 20 }}>
+        <div style={{ textAlign: "center", color: "var(--n-dim)", fontSize: 12, marginTop: 16 }}>
+          {t("Stay signed in for 15 days on this browser.", "登录后，此浏览器保持登录 15 天。")}
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
           <a href="/manual" className="nbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <BookOpen size={15} aria-hidden="true" />
             {t("User Guide", "使用手册")}

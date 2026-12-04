@@ -22,10 +22,11 @@ type SessionPayload = { email: string; name?: string };
 /* ---------- 会话 JWT ---------- */
 export async function signSessionToken(payload: SessionPayload): Promise<string> {
   const secret = new TextEncoder().encode(env.appSecret);
+  const issuedAt = Math.floor(Date.now() / 1000);
   return new jose.SignJWT({ ...payload, clientId: env.googleClientId })
     .setProtectedHeader({ alg: JWT_ALG })
-    .setIssuedAt()
-    .setExpirationTime("30d")
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + Session.maxAgeSeconds)
     .sign(secret);
 }
 
@@ -33,7 +34,11 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
   if (!token) return null;
   try {
     const secret = new TextEncoder().encode(env.appSecret);
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: [JWT_ALG] });
+    const { payload } = await jose.jwtVerify(token, secret, {
+      algorithms: [JWT_ALG],
+      // Older sessions have a 30-day expiration. Apply the current lifetime from their original sign-in.
+      maxTokenAge: Session.maxAgeSeconds - 1,
+    });
     if (!payload.email) return null;
     return { email: payload.email as string, name: payload.name as string | undefined };
   } catch {
